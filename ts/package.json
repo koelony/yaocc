@@ -17,6 +17,7 @@
   ],
   "scripts": {
     "build": "tsc",
+    "build:web": "tsc && cp dist/index.js ../docs/aocc.js",
     "test": "node --test test.mjs"
   },
   "keywords": [
