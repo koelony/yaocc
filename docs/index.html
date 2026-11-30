@@ -3,451 +3,565 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>anotheropencc — Free Simplified to Hong Kong Traditional Chinese Converter</title>
-  <meta name="description" content="Free, instant, 100% private Simplified to Hong Kong Traditional Chinese / Cantonese converter. Runs locally in your browser with higher accuracy than OpenCC, zhconv, and Fanhuaji." />
+  <meta name="color-scheme" content="light dark" />
+  <title>anotheropencc — Simplified to HK Traditional Chinese</title>
+  <meta name="description" content="Free, instant, offline Simplified to Hong Kong Traditional Chinese converter." />
   <style>
     :root {
-      --bg: #0b0e14;
-      --surface: #121722;
-      --surface-2: #192030;
-      --border: #263044;
-      --text: #e6ecf5;
-      --muted: #8b98b0;
-      --accent: #38bdf8;
-      --accent-soft: rgba(56, 189, 248, 0.14);
-      --green: #34d399;
-      --amber: #fbbf24;
-      --amber-soft: rgba(251, 191, 36, 0.16);
-      --red: #f87171;
-      --radius: 12px;
+      --bg: #f6f7f9;
+      --surface: #ffffff;
+      --surface-subtle: #f1f3f6;
+      --border: #e2e6ed;
+      --border-strong: #cbd2de;
+      --text: #111827;
+      --muted: #64748b;
+      --accent: #0284c7;
+      --accent-hover: #0369a1;
+      --accent-text: #ffffff;
+      --green: #16a34a;
+      --amber: #d97706;
+      --hl-bg: rgba(2, 132, 199, 0.08);
+      --hl-line: rgba(2, 132, 199, 0.5);
+      --shadow: 0 1px 3px rgba(15, 23, 42, 0.06), 0 8px 24px rgba(15, 23, 42, 0.04);
+      --pop-shadow: 0 10px 28px rgba(15, 23, 42, 0.14);
     }
+
+    @media (prefers-color-scheme: dark) {
+      :root {
+        --bg: #0f1117;
+        --surface: #171b24;
+        --surface-subtle: #1e2430;
+        --border: #2a3140;
+        --border-strong: #3b4559;
+        --text: #eef2f8;
+        --muted: #94a3b8;
+        --accent: #38bdf8;
+        --accent-hover: #7dd3fc;
+        --accent-text: #08131d;
+        --green: #34d399;
+        --amber: #fbbf24;
+        --hl-bg: rgba(56, 189, 248, 0.12);
+        --hl-line: rgba(56, 189, 248, 0.55);
+        --shadow: 0 1px 3px rgba(0, 0, 0, 0.3), 0 10px 30px rgba(0, 0, 0, 0.25);
+        --pop-shadow: 0 12px 32px rgba(0, 0, 0, 0.55);
+      }
+    }
+
     * { box-sizing: border-box; }
+
     body {
       margin: 0;
+      min-height: 100dvh;
+      display: flex;
+      flex-direction: column;
       font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang HK", "Noto Sans CJK HK", "Microsoft JhengHei", sans-serif;
       background: var(--bg);
       color: var(--text);
-      line-height: 1.55;
       -webkit-font-smoothing: antialiased;
     }
-    a { color: var(--accent); text-decoration: none; }
-    a:hover { text-decoration: underline; }
-    .container {
-      max-width: 1040px;
+
+    a { color: var(--muted); text-decoration: none; }
+    a:hover { color: var(--text); text-decoration: underline; }
+
+    .wrap {
+      width: 100%;
+      max-width: 1120px;
       margin: 0 auto;
-      padding: 20px 18px 64px;
+      padding: 20px 16px 28px;
+      flex: 1;
+      display: flex;
+      flex-direction: column;
     }
 
-    /* Top bar */
     header {
       display: flex;
       align-items: center;
       justify-content: space-between;
-      flex-wrap: wrap;
       gap: 12px;
-      margin-bottom: 18px;
+      margin-bottom: 16px;
     }
-    .brand {
+
+    .title-group {
       display: flex;
       align-items: baseline;
       gap: 10px;
+      flex-wrap: wrap;
     }
-    .brand h1 {
+    h1 {
       margin: 0;
-      font-size: 1.35rem;
+      font-size: 1.2rem;
       font-weight: 700;
       letter-spacing: -0.02em;
     }
-    .badge {
-      font-size: 0.72rem;
-      font-weight: 600;
-      padding: 3px 8px;
-      border-radius: 999px;
-      background: var(--accent-soft);
-      color: var(--accent);
-      border: 1px solid rgba(56, 189, 248, 0.28);
-    }
-    .header-right {
-      display: flex;
-      align-items: center;
-      gap: 12px;
+    .subtitle {
       font-size: 0.85rem;
       color: var(--muted);
     }
-    .status-dot {
-      display: inline-block;
-      width: 8px;
-      height: 8px;
-      border-radius: 50%;
-      background: var(--amber);
-      margin-right: 6px;
-    }
-    .status-dot.ready { background: var(--green); }
-    .gh-btn {
+
+    .status {
       display: inline-flex;
       align-items: center;
       gap: 6px;
-      padding: 6px 12px;
-      border-radius: 8px;
-      background: var(--surface-2);
-      border: 1px solid var(--border);
-      color: var(--text);
-      font-size: 0.84rem;
-      font-weight: 500;
+      font-size: 0.8rem;
+      color: var(--muted);
+      white-space: nowrap;
     }
-    .gh-btn:hover { background: #222b3e; text-decoration: none; }
+    .dot {
+      width: 7px;
+      height: 7px;
+      border-radius: 50%;
+      background: var(--amber);
+    }
+    .dot.ready { background: var(--green); }
 
-    /* Toolbar */
-    .toolbar {
+    /* Unified dual-pane card */
+    .card {
+      flex: 1;
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 14px;
+      box-shadow: var(--shadow);
+      overflow: hidden;
+      min-height: 460px;
+    }
+    @media (max-width: 760px) {
+      .card {
+        grid-template-columns: 1fr;
+        min-height: 540px;
+      }
+    }
+
+    .pane {
+      display: flex;
+      flex-direction: column;
+      min-width: 0;
+    }
+    .pane + .pane {
+      border-left: 1px solid var(--border);
+    }
+    @media (max-width: 760px) {
+      .pane + .pane {
+        border-left: none;
+        border-top: 1px solid var(--border);
+      }
+    }
+
+    .pane-bar {
       display: flex;
       align-items: center;
       justify-content: space-between;
-      flex-wrap: wrap;
-      gap: 10px;
-      margin-bottom: 10px;
+      gap: 8px;
+      padding: 10px 14px;
+      border-bottom: 1px solid var(--border);
+      background: var(--surface-subtle);
+      min-height: 46px;
     }
-    .toolbar-left, .toolbar-right {
+    .pane-label {
+      font-size: 0.82rem;
+      font-weight: 600;
+      color: var(--muted);
+    }
+    .actions {
       display: flex;
       align-items: center;
-      flex-wrap: wrap;
-      gap: 8px;
+      gap: 6px;
     }
-    select, button {
-      font-family: inherit;
-      font-size: 0.84rem;
-      border-radius: 8px;
-      border: 1px solid var(--border);
-      background: var(--surface);
-      color: var(--text);
-      padding: 7px 12px;
-      cursor: pointer;
-      transition: background 0.15s, border-color 0.15s;
-    }
-    select:hover, button:hover {
-      background: var(--surface-2);
-      border-color: #3a4864;
-    }
-    button.primary {
-      background: var(--accent);
-      color: #06131f;
-      border-color: transparent;
-      font-weight: 600;
-    }
-    button.primary:hover { background: #60ccf9; }
-    .file-label {
+
+    button, .file-btn {
       display: inline-flex;
       align-items: center;
       gap: 5px;
-      font-size: 0.84rem;
-      border-radius: 8px;
+      font-family: inherit;
+      font-size: 0.8rem;
+      font-weight: 500;
+      padding: 5px 10px;
+      border-radius: 7px;
       border: 1px solid var(--border);
       background: var(--surface);
       color: var(--text);
-      padding: 7px 12px;
       cursor: pointer;
+      transition: background 0.12s, border-color 0.12s, opacity 0.12s;
+      user-select: none;
     }
-    .file-label:hover { background: var(--surface-2); }
-    .file-label input { display: none; }
-
-    /* Main dual-pane converter */
-    .converter-grid {
-      display: grid;
-      grid-template-columns: 1fr 1fr;
-      gap: 14px;
+    button:hover:not(:disabled), .file-btn:hover {
+      border-color: var(--border-strong);
+      background: var(--surface-subtle);
     }
-    @media (max-width: 760px) {
-      .converter-grid { grid-template-columns: 1fr; }
+    button:disabled {
+      opacity: 0.4;
+      cursor: default;
     }
-    .pane {
-      background: var(--surface);
-      border: 1px solid var(--border);
-      border-radius: var(--radius);
-      display: flex;
-      flex-direction: column;
-      min-height: 420px;
-      overflow: hidden;
+    button.primary {
+      background: var(--accent);
+      color: var(--accent-text);
+      border-color: transparent;
+      font-weight: 600;
     }
-    .pane-head {
-      display: flex;
-      align-items: center;
-      justify-content: space-between;
-      padding: 10px 14px;
-      border-bottom: 1px solid var(--border);
-      font-size: 0.8rem;
+    button.primary:hover:not(:disabled) {
+      background: var(--accent-hover);
+    }
+    button.ghost {
+      border-color: transparent;
+      background: transparent;
       color: var(--muted);
-      background: rgba(255, 255, 255, 0.015);
     }
-    .pane-head strong { color: var(--text); font-weight: 600; }
+    button.ghost:hover:not(:disabled) {
+      color: var(--text);
+      background: var(--surface);
+      border-color: var(--border);
+    }
+    .file-btn input { display: none; }
+
     textarea {
       flex: 1;
       width: 100%;
-      min-height: 220px;
-      padding: 14px 16px;
+      min-height: 240px;
+      padding: 18px 20px;
       border: none;
       outline: none;
-      resize: vertical;
+      resize: none;
       background: transparent;
       color: var(--text);
       font-family: inherit;
-      font-size: 1.08rem;
-      line-height: 1.75;
+      font-size: 1.12rem;
+      line-height: 1.8;
     }
-    textarea::placeholder { color: #56637a; }
-    .output-box {
+    textarea::placeholder { color: var(--muted); opacity: 0.65; }
+
+    .output {
       flex: 1;
-      min-height: 220px;
-      padding: 14px 16px;
-      font-size: 1.08rem;
-      line-height: 1.75;
+      min-height: 240px;
+      padding: 18px 20px;
+      font-size: 1.12rem;
+      line-height: 1.8;
       white-space: pre-wrap;
       word-break: break-word;
       overflow-y: auto;
     }
+    .output.empty {
+      color: var(--muted);
+      opacity: 0.6;
+      user-select: none;
+    }
+
     .pane-foot {
       display: flex;
       align-items: center;
       justify-content: space-between;
-      padding: 8px 14px;
+      gap: 10px;
+      padding: 8px 16px;
       border-top: 1px solid var(--border);
       font-size: 0.78rem;
       color: var(--muted);
     }
 
-    /* Highlighted ambiguous characters */
+    .toggle-label {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      cursor: pointer;
+      user-select: none;
+    }
+    .toggle-label input {
+      accent-color: var(--accent);
+      margin: 0;
+    }
+
+    /* Clickable/hoverable ambiguous character */
     .amb {
       position: relative;
-      display: inline-block;
-      background: var(--amber-soft);
-      border-bottom: 1.5px solid var(--amber);
+      border-bottom: 1.5px dotted var(--hl-line);
+      background: var(--hl-bg);
       border-radius: 3px;
       padding: 0 1px;
-      cursor: help;
-    }
-    .amb:hover .tip { display: block; }
-    .tip {
-      display: none;
-      position: absolute;
-      bottom: calc(100% + 6px);
-      left: 50%;
-      transform: translateX(-50%);
-      background: #0d1119;
-      border: 1px solid var(--border);
-      border-radius: 8px;
-      padding: 6px 10px;
-      font-size: 0.75rem;
-      line-height: 1.45;
-      white-space: nowrap;
-      z-index: 50;
-      box-shadow: 0 8px 24px rgba(0, 0, 0, 0.45);
-      color: var(--text);
-    }
-    .tip-src { color: var(--muted); margin-bottom: 2px; }
-    .tip-top { color: var(--green); font-weight: 600; }
-
-    .presets {
-      display: flex;
-      align-items: center;
-      flex-wrap: wrap;
-      gap: 7px;
-      margin-top: 12px;
-      font-size: 0.8rem;
-      color: var(--muted);
-    }
-    .chip {
-      padding: 4px 10px;
-      border-radius: 999px;
-      background: var(--surface);
-      border: 1px solid var(--border);
-      color: var(--text);
-      font-size: 0.8rem;
       cursor: pointer;
     }
-    .chip:hover {
-      border-color: var(--accent);
-      background: var(--accent-soft);
+    .popover {
+      position: fixed;
+      background: var(--surface);
+      border: 1px solid var(--border-strong);
+      border-radius: 10px;
+      padding: 6px;
+      box-shadow: var(--pop-shadow);
+      z-index: 100;
+      display: none;
+      min-width: 112px;
+    }
+    .popover.open { display: block; }
+    .pop-title {
+      font-size: 0.72rem;
+      color: var(--muted);
+      padding: 2px 8px 5px;
+      border-bottom: 1px solid var(--border);
+      margin-bottom: 4px;
+    }
+    .pop-opt {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 14px;
+      width: 100%;
+      border: none;
+      background: transparent;
+      padding: 5px 8px;
+      border-radius: 6px;
+      font-size: 0.92rem;
+      text-align: left;
+    }
+    .pop-opt:hover { background: var(--surface-subtle); }
+    .pop-opt.active { font-weight: 700; color: var(--accent); }
+    .pop-prob { font-size: 0.75rem; color: var(--muted); font-variant-numeric: tabular-nums; }
+
+    /* Drag-and-drop overlay */
+    .card.dragover {
+      outline: 2px dashed var(--accent);
+      outline-offset: -4px;
     }
 
     footer {
-      margin-top: 28px;
-      padding-top: 14px;
-      border-top: 1px solid var(--border);
-      font-size: 0.8rem;
-      color: var(--muted);
+      margin-top: 16px;
       display: flex;
+      align-items: center;
       justify-content: space-between;
       flex-wrap: wrap;
-      gap: 10px;
+      gap: 8px;
+      font-size: 0.78rem;
+      color: var(--muted);
     }
   </style>
 </head>
 <body>
-  <div class="container">
+  <div class="wrap">
     <header>
-      <div class="brand">
+      <div class="title-group">
         <h1>anotheropencc</h1>
-        <span class="badge">zh-HK / Cantonese</span>
+        <span class="subtitle">Simplified → Hong Kong Traditional Chinese</span>
       </div>
-      <div class="header-right">
-        <span id="status"><span class="status-dot" id="statusDot"></span>Loading 1.97 MB model…</span>
-        <a class="gh-btn" href="https://github.com/ming030890/anotheropencc" target="_blank" rel="noopener">
-          GitHub ↗
-        </a>
+      <div class="status" id="status">
+        <span class="dot" id="dot"></span>
+        <span id="statusText">Loading…</span>
       </div>
     </header>
 
-    <div class="toolbar">
-      <div class="toolbar-left">
-        <label class="file-label" title="Convert a local .txt, .srt, or .md file completely offline">
-          Upload .txt / .srt
-          <input type="file" id="fileInput" accept=".txt,.srt,.vtt,.md,.csv,.tsv" />
-        </label>
-        <button id="downloadBtn" title="Download converted text">Download</button>
-      </div>
-      <div class="toolbar-right">
-        <button id="toggleHighlightBtn" title="Highlight disambiguated 1:N characters">Highlight Ambiguous: ON</button>
-        <button id="clearBtn">Clear</button>
-        <button id="copyBtn" class="primary">Copy Output</button>
-      </div>
-    </div>
-
-    <div class="converter-grid">
-      <div class="pane">
-        <div class="pane-head">
-          <strong>Input (Simplified / Mixed Chinese)</strong>
-          <span id="inStats">0 chars</span>
+    <main class="card" id="card">
+      <section class="pane">
+        <div class="pane-bar">
+          <span class="pane-label">Simplified / Mixed Chinese</span>
+          <div class="actions">
+            <button class="ghost" id="sampleBtn" title="Insert sample text">Sample</button>
+            <label class="file-btn" title="Open a .txt or .srt file">
+              Open file
+              <input type="file" id="fileInput" accept=".txt,.srt,.vtt,.md,.csv,.tsv" />
+            </label>
+            <button class="ghost" id="pasteBtn">Paste</button>
+            <button class="ghost" id="clearBtn" disabled>Clear</button>
+          </div>
         </div>
-        <textarea id="inputBox" placeholder="Type or paste Simplified / mixed Chinese here…&#10;e.g. 游唔游水、佢系咪已经 send 咗 email、陶杰今日写咗篇专栏"></textarea>
+        <textarea
+          id="inputBox"
+          autofocus
+          spellcheck="false"
+          placeholder="Type, paste, or drop a .txt / .srt file here…"
+        ></textarea>
         <div class="pane-foot">
-          <span>100% client-side — your text never leaves your browser</span>
+          <span id="inCount">0 chars</span>
+          <span>Runs locally in your browser</span>
         </div>
-      </div>
+      </section>
 
-      <div class="pane">
-        <div class="pane-head">
-          <strong>Output (Hong Kong Traditional Chinese)</strong>
-          <span id="outStats">Hover highlighted chars to inspect</span>
+      <section class="pane">
+        <div class="pane-bar">
+          <span class="pane-label">Hong Kong Traditional</span>
+          <div class="actions">
+            <button id="downloadBtn" disabled>Download</button>
+            <button class="primary" id="copyBtn" disabled>Copy</button>
+          </div>
         </div>
-        <div id="outputBox" class="output-box"></div>
+        <div id="outputBox" class="output empty">Converted text appears here…</div>
         <div class="pane-foot">
-          <span id="latencyStats">—</span>
-          <span id="ambStats">0 ambiguous chars</span>
+          <label class="toggle-label">
+            <input type="checkbox" id="highlightToggle" checked />
+            <span>Highlight ambiguous chars (click to swap)</span>
+          </label>
+          <span id="ambCount"></span>
         </div>
-      </div>
-    </div>
-
-    <div class="presets">
-      <span>Try:</span>
-      <button class="chip" data-text="听日游唔游水？游完水冲唔冲凉？件衫干唔干净？">A-not-A (游唔游水)</button>
-      <button class="chip" data-text="佢系咪已经 send 咗 email？我做晒功课喇，唔该晒！">Code-switch & 晒</button>
-      <button class="chip" data-text="陶杰今日写咗篇专栏，周杰伦嚟香港开演唱会，李连杰拍过好多功夫片，余文乐系香港演员。">Proper Nouns</button>
-      <button class="chip" data-text="佢读计算机系，同佢有密切关系，请系上安全带。">系 / 係 / 繫</button>
-      <button class="chip" data-text="雇员条例保障打工仔，佢获得金紫荆勋章，端午节食糭。">HK Usage</button>
-      <button class="chip" data-text="张台上面有杯水，去柜台办理手续，听日有台风打过嚟。">台 / 枱 / 檯 / 颱</button>
-    </div>
+      </section>
+    </main>
 
     <footer>
-      <span>100% client-side · MIT License</span>
-      <span><a href="https://github.com/ming030890/anotheropencc" target="_blank" rel="noopener">GitHub</a></span>
+      <span>100% private &amp; offline · MIT License</span>
+      <a href="https://github.com/ming030890/anotheropencc" target="_blank" rel="noopener">GitHub</a>
     </footer>
   </div>
+
+  <div class="popover" id="popover" role="menu"></div>
 
   <script type="module">
     import { AoccConverter } from "./aocc.js";
 
+    const card = document.getElementById("card");
     const inputBox = document.getElementById("inputBox");
     const outputBox = document.getElementById("outputBox");
-    const statusEl = document.getElementById("status");
-    const inStats = document.getElementById("inStats");
-    const latencyStats = document.getElementById("latencyStats");
-    const ambStats = document.getElementById("ambStats");
-    const copyBtn = document.getElementById("copyBtn");
+    const dot = document.getElementById("dot");
+    const statusText = document.getElementById("statusText");
+    const inCount = document.getElementById("inCount");
+    const ambCount = document.getElementById("ambCount");
+    const sampleBtn = document.getElementById("sampleBtn");
+    const pasteBtn = document.getElementById("pasteBtn");
     const clearBtn = document.getElementById("clearBtn");
+    const copyBtn = document.getElementById("copyBtn");
     const downloadBtn = document.getElementById("downloadBtn");
     const fileInput = document.getElementById("fileInput");
-    const toggleHighlightBtn = document.getElementById("toggleHighlightBtn");
+    const highlightToggle = document.getElementById("highlightToggle");
+    const popover = document.getElementById("popover");
 
-    const modelCache = new Map();
     let conv = null;
-    let highlightAmbiguous = true;
-    let lastOutputText = "";
+    let lastResult = null;
+    let overrides = new Map(); // charIndex -> chosen char
     let lastFilename = "converted_hk.txt";
 
     function escHtml(s) {
       return s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
     }
 
-    async function loadModel(filename) {
-      statusEl.innerHTML = `<span class="status-dot"></span>Loading ${filename}…`;
-      if (!modelCache.has(filename)) {
-        const t0 = performance.now();
-        const resp = await fetch(`./${filename}`);
-        if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
-        const buf = await resp.arrayBuffer();
-        const c = new AoccConverter(buf);
-        modelCache.set(filename, { conv: c, ms: (performance.now() - t0).toFixed(0), mb: (buf.byteLength / 1048576).toFixed(2) });
+    function getFinalText() {
+      if (!lastResult) return "";
+      const chars = lastResult.chars.slice();
+      for (const [idx, ch] of overrides.entries()) {
+        if (idx < chars.length) chars[idx] = ch;
       }
-      const entry = modelCache.get(filename);
-      conv = entry.conv;
-      statusEl.innerHTML = `<span class="status-dot ready"></span>Ready · ${entry.mb} MB INT8 (local)`;
-      runConvert();
+      return chars.join("");
     }
 
-    function runConvert() {
+    function renderOutput() {
       const text = inputBox.value;
       const charLen = Array.from(text).length;
-      inStats.textContent = `${charLen.toLocaleString()} chars`;
+      inCount.textContent = `${charLen.toLocaleString()} chars`;
+      clearBtn.disabled = charLen === 0;
+
       if (!conv || !text) {
-        outputBox.textContent = "";
-        lastOutputText = "";
-        latencyStats.textContent = "—";
-        ambStats.textContent = "0 ambiguous chars";
+        lastResult = null;
+        outputBox.className = "output empty";
+        outputBox.textContent = "Converted text appears here…";
+        copyBtn.disabled = true;
+        downloadBtn.disabled = true;
+        ambCount.textContent = "";
         return;
       }
 
-      const t0 = performance.now();
-      const res = conv.convertDetailed(text);
-      const dt = performance.now() - t0;
-      lastOutputText = res.text;
+      copyBtn.disabled = false;
+      downloadBtn.disabled = false;
+      outputBox.className = "output";
 
-      latencyStats.textContent = dt < 1 ? `${(dt * 1000).toFixed(0)} µs` : `${dt.toFixed(2)} ms`;
-      ambStats.textContent = `${res.decisions.size} ambiguous char${res.decisions.size === 1 ? "" : "s"} resolved`;
+      const ambN = lastResult.decisions.size;
+      ambCount.textContent = ambN > 0 ? `${ambN} ambiguous` : "";
 
-      if (!highlightAmbiguous || res.decisions.size === 0 || charLen > 12000) {
-        outputBox.textContent = res.text;
+      if (!highlightToggle.checked || ambN === 0 || charLen > 12000) {
+        outputBox.textContent = getFinalText();
         return;
       }
 
       const parts = [];
-      for (let i = 0; i < res.chars.length; i++) {
-        const dec = res.decisions.get(i);
+      for (let i = 0; i < lastResult.chars.length; i++) {
+        const dec = lastResult.decisions.get(i);
+        const ch = overrides.get(i) ?? lastResult.chars[i];
         if (!dec) {
-          parts.push(escHtml(res.chars[i]));
+          parts.push(escHtml(ch));
         } else {
-          const rows = dec.candidates
-            .map((c, idx) => `<div class="${idx === 0 ? "tip-top" : ""}">${escHtml(c.char)} ${(c.prob * 100).toFixed(1)}%</div>`)
-            .join("");
-          parts.push(
-            `<span class="amb">${escHtml(dec.dst)}<span class="tip"><div class="tip-src">src: ${escHtml(dec.src)}</div>${rows}</span></span>`
-          );
+          parts.push(`<span class="amb" data-idx="${i}">${escHtml(ch)}</span>`);
         }
       }
       outputBox.innerHTML = parts.join("");
     }
 
-    inputBox.addEventListener("input", runConvert);
+    function runConvert() {
+      closePopover();
+      overrides.clear();
+      const text = inputBox.value;
+      if (conv && text) {
+        lastResult = conv.convertDetailed(text);
+      } else {
+        lastResult = null;
+      }
+      renderOutput();
+    }
 
-    toggleHighlightBtn.addEventListener("click", () => {
-      highlightAmbiguous = !highlightAmbiguous;
-      toggleHighlightBtn.textContent = `Highlight Ambiguous: ${highlightAmbiguous ? "ON" : "OFF"}`;
-      runConvert();
+    function closePopover() {
+      popover.classList.remove("open");
+    }
+
+    outputBox.addEventListener("click", (e) => {
+      const span = e.target.closest(".amb");
+      if (!span || !lastResult) {
+        closePopover();
+        return;
+      }
+      const idx = Number(span.dataset.idx);
+      const dec = lastResult.decisions.get(idx);
+      if (!dec) return;
+
+      const current = overrides.get(idx) ?? dec.dst;
+      popover.innerHTML =
+        `<div class="pop-title">Original: ${escHtml(dec.src)}</div>` +
+        dec.candidates
+          .map(
+            (c) =>
+              `<button class="pop-opt ${c.char === current ? "active" : ""}" data-idx="${idx}" data-ch="${escHtml(c.char)}">` +
+              `<span>${escHtml(c.char)}</span><span class="pop-prob">${(c.prob * 100).toFixed(0)}%</span>` +
+              `</button>`
+          )
+          .join("");
+
+      const rect = span.getBoundingClientRect();
+      popover.classList.add("open");
+      const popRect = popover.getBoundingClientRect();
+      const top = rect.bottom + 6 + popRect.height > window.innerHeight
+        ? Math.max(8, rect.top - popRect.height - 6)
+        : rect.bottom + 6;
+      const left = Math.min(window.innerWidth - popRect.width - 8, Math.max(8, rect.left));
+      popover.style.top = `${top}px`;
+      popover.style.left = `${left}px`;
     });
 
-    copyBtn.addEventListener("click", async () => {
-      if (!lastOutputText) return;
-      await navigator.clipboard.writeText(lastOutputText);
-      const orig = copyBtn.textContent;
-      copyBtn.textContent = "Copied!";
-      setTimeout(() => (copyBtn.textContent = orig), 1200);
+    popover.addEventListener("click", (e) => {
+      const opt = e.target.closest(".pop-opt");
+      if (!opt) return;
+      const idx = Number(opt.dataset.idx);
+      overrides.set(idx, opt.dataset.ch);
+      closePopover();
+      renderOutput();
+    });
+
+    document.addEventListener("click", (e) => {
+      if (!e.target.closest(".popover") && !e.target.closest(".amb")) {
+        closePopover();
+      }
+    });
+
+    inputBox.addEventListener("input", runConvert);
+    highlightToggle.addEventListener("change", renderOutput);
+
+    sampleBtn.addEventListener("click", () => {
+      inputBox.value =
+        "听日游唔游水？游完水冲唔冲凉？件衫干唔干净？\n" +
+        "佢系咪已经 send 咗 email？我做晒功课喇，唔该晒！\n" +
+        "陶杰今日写咗篇专栏，周杰伦嚟香港开演唱会，余文乐系香港演员。";
+      runConvert();
+      inputBox.focus();
+    });
+
+    pasteBtn.addEventListener("click", async () => {
+      try {
+        const text = await navigator.clipboard.readText();
+        if (text) {
+          inputBox.value = text;
+          runConvert();
+        }
+      } catch {
+        inputBox.focus();
+      }
     });
 
     clearBtn.addEventListener("click", () => {
@@ -456,18 +570,42 @@
       inputBox.focus();
     });
 
-    fileInput.addEventListener("change", async (e) => {
-      const file = e.target.files?.[0];
+    copyBtn.addEventListener("click", async () => {
+      const out = getFinalText();
+      if (!out) return;
+      await navigator.clipboard.writeText(out);
+      const orig = copyBtn.textContent;
+      copyBtn.textContent = "Copied";
+      setTimeout(() => (copyBtn.textContent = orig), 1200);
+    });
+
+    async function loadFile(file) {
       if (!file) return;
       lastFilename = file.name.replace(/(\.[^.]+)?$/, "_hk$1");
       inputBox.value = await file.text();
       runConvert();
+    }
+
+    fileInput.addEventListener("change", (e) => {
+      loadFile(e.target.files?.[0]);
       fileInput.value = "";
     });
 
+    card.addEventListener("dragover", (e) => {
+      e.preventDefault();
+      card.classList.add("dragover");
+    });
+    card.addEventListener("dragleave", () => card.classList.remove("dragover"));
+    card.addEventListener("drop", (e) => {
+      e.preventDefault();
+      card.classList.remove("dragover");
+      loadFile(e.dataTransfer?.files?.[0]);
+    });
+
     downloadBtn.addEventListener("click", () => {
-      if (!lastOutputText) return;
-      const blob = new Blob([lastOutputText], { type: "text/plain;charset=utf-8" });
+      const out = getFinalText();
+      if (!out) return;
+      const blob = new Blob([out], { type: "text/plain;charset=utf-8" });
       const url = URL.createObjectURL(blob);
       const a = document.createElement("a");
       a.href = url;
@@ -476,18 +614,19 @@
       URL.revokeObjectURL(url);
     });
 
-    document.querySelectorAll(".chip").forEach((btn) => {
-      btn.addEventListener("click", () => {
-        inputBox.value = btn.dataset.text;
-        runConvert();
-      });
-    });
-
-    // Default sample text
-    inputBox.value = "听日游唔游水？佢系咪已经 send 咗 email？\n陶杰今日写咗篇专栏，余文乐系香港演员，我做晒功课喇！";
-    loadModel("s2hk.aocc").catch((err) => {
-      statusEl.innerHTML = `<span class="status-dot" style="background:var(--red)"></span>Failed to load model: ${err.message}`;
-    });
+    // Load model
+    (async () => {
+      try {
+        const resp = await fetch("./s2hk.aocc");
+        if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
+        conv = new AoccConverter(await resp.arrayBuffer());
+        dot.classList.add("ready");
+        statusText.textContent = "Offline ready";
+        if (inputBox.value) runConvert();
+      } catch (err) {
+        statusText.textContent = `Load error: ${err.message}`;
+      }
+    })();
   </script>
 </body>
 </html>
