@@ -2,56 +2,60 @@
 
 **English** | [繁體中文（香港）](README.zh-HK.md)
 
-A zero-dependency, `mmap`-friendly **Simplified → Traditional Chinese (Hong Kong / Cantonese)** converter in pure Rust.
+**Stop turning correct Cantonese into incorrect Traditional Chinese.**
 
-**[Try the Free Online Tool →](https://ming030890.github.io/anotheropencc/)** *(100% client-side in your browser — supports `.txt`/`.srt` files, zero data sent to any server)*
+A fast, lightweight, context-aware Simplified → Traditional Chinese (Hong Kong / Cantonese) converter written in pure Rust.
 
-**Faster, 13.7× less RAM, and far more accurate than OpenCC, `zhconv`, and Fanhuaji (繁化姬).** Optimized for Hong Kong Chinese (`zh-HK` / Cantonese `yue`) and mixed-script text.
-
----
-
-## Why
-
-Essential Chinese script conversion still lacks a good lightweight converter. Dictionary converters like OpenCC silently misconvert ambiguous characters everywhere — from Gboard Cantonese voice input outputting `遊水` instead of `游水`, to post-processing open-source Chinese models like **Qwen3-ASR** that output Simplified Chinese.
+**[Try the Free Online Converter →](https://ming030890.github.io/anotheropencc/)** — 100% client-side, supports `.txt`/`.srt`, no uploads.
 
 ---
+
+## Why another converter?
+
+I've been seeing too many incorrect Chinese conversions in everyday applications, particularly Cantonese voice input and AI-generated text. Many of these errors appear to come from existing Simplified-to-Traditional converters.
+
+Traditional Chinese conversion isn't just character replacement. The correct character depends on context, especially in colloquial Hong Kong Cantonese.
+
+For example, OpenCC can turn perfectly natural `游唔游水` into `遊唔游水`, or `冲唔冲凉` into `衝唔沖涼`.
+
+I built `anotheropencc` to fix these mistakes without sacrificing speed or requiring a heavyweight language model.
+
+## Why use it?
+
+- **More accurate:** 98.5% ambiguous-character accuracy on a colloquial Cantonese evaluation set, versus 74.3% for OpenCC.
+- **Hong Kong-focused:** Handles everyday Cantonese, names, and mixed Chinese–English text.
+- **Tiny and fast:** 3.17 MB peak RAM, 4.16M chars/s, 0.09 ms load time.
+- **Easy to integrate:** Zero external dependencies, pure Rust, `mmap`-friendly.
 
 ## Examples
 
-| Input | Expected (HK) | OpenCC `s2hk` | `zhconv` `zh-hk` | **`anotheropencc`** |
-|---|---|---|---|---|
-| `游唔游水` | `游唔游水` | `遊唔游水` ❌ | `遊唔遊水` ❌ | **`游唔游水`** ✅ |
-| `冲唔冲凉` | `沖唔沖涼` | `衝唔沖涼` ❌ | `衝唔衝涼` ❌ | **`沖唔沖涼`** ✅ |
-| `干唔干净` | `乾唔乾淨` | `幹唔乾淨` ❌ | `幹唔乾淨` ❌ | **`乾唔乾淨`** ✅ |
-| `佢系咪已经 send 咗 email` | `佢係咪已經 send 咗 email` | `佢系咪已經 send 咗 email` ❌ | `佢系咪已經 send 咗 email` ❌ | **`佢係咪已經 send 咗 email`** ✅ |
-| `我做晒功课喇` | `我做晒功課喇` | `我做曬功課喇` ❌ | `我做曬功課喇` ❌ | **`我做晒功課喇`** ✅ |
-| `余文乐系香港演员` | `余文樂係香港演員` | `余文樂系香港演員` ❌ | `餘文樂系香港演員` ❌ | **`余文樂係香港演員`** ✅ |
-| `陶杰` / `周杰伦` / `李连杰` | `陶傑` / `周杰倫` / `李連杰` | ✅ | ✅ | **`陶傑` / `周杰倫` / `李連杰`** ✅ |
-
----
+| Input | OpenCC `s2hk` | `anotheropencc` |
+|---|---|---|
+| `游唔游水` | `遊唔游水` ❌ | **`游唔游水`** ✅ |
+| `冲唔冲凉` | `衝唔沖涼` ❌ | **`沖唔沖涼`** ✅ |
+| `干唔干净` | `幹唔乾淨` ❌ | **`乾唔乾淨`** ✅ |
+| `佢系咪已经 send 咗 email` | `佢系咪已經 send 咗 email` ❌ | **`佢係咪已經 send 咗 email`** ✅ |
+| `我做晒功课喇` | `我做曬功課喇` ❌ | **`我做晒功課喇`** ✅ |
+| `余文乐系香港演员` | `余文樂系香港演員` ❌ | **`余文樂係香港演員`** ✅ |
 
 ## Benchmarks
 
-### Speed & Memory (Apple Silicon, Single-Thread)
+### Accuracy — Ambiguous-Character Accuracy / Macro-F1
 
-| System | Peak RSS | Throughput | Load Time | Size |
-|---|---:|---:|---:|---|
-| Native C++ `OpenCC 1.4.2` | 43.6 MB | 0.71M chars/s | ~40 ms | — |
-| `zhconv` | 43.0 MB | 3.58M chars/s | ~15 ms | — |
-| **`anotheropencc` (Rust `mmap` INT8)** | **3.17 MB** | **4.16M chars/s** | **0.09 ms** | **344 KB bin + 1.97 MB `.aocc`** |
-
-### Accuracy (Ambiguous-Char Acc / **Multi-Sense Macro-F1**)
-
-| System | Minimal Pairs (95) | Common Voice `yue` (1,206) | Colloquial Cantonese (2k) |
+| Converter | Minimal Pairs (95) | Common Voice `yue` (1,206) | Colloquial Cantonese (2k) |
 |---|---:|---:|---:|
-| `hanziconv` | 60.5% / **30.4%** | 80.8% / **33.5%** | 75.0% / **30.4%** |
-| `chinese-converter` | 68.7% / **60.7%** | 63.8% / **43.6%** | 72.3% / **58.7%** |
-| `zhconv (zh-hk)` | 70.8% / **66.3%** | 65.3% / **58.1%** | 73.1% / **64.4%** |
-| `OpenCC (s2hk)` | 74.8% / **71.7%** | 68.7% / **69.6%** | 74.3% / **66.5%** |
-| `Fanhuaji / 繁化姬` | 85.0% / **88.5%** | 70.2% / **68.0%** | 76.6% / **70.9%** |
-| **`anotheropencc` (Rust)** | **95.2% / 88.5%** | **99.5% / 88.4%** | **98.5% / 88.6%** |
+| `zhconv` | 70.8% / 66.3% | 65.3% / 58.1% | 73.1% / 64.4% |
+| `OpenCC` | 74.8% / 71.7% | 68.7% / 69.6% | 74.3% / 66.5% |
+| `Fanhuaji` | 85.0% / 88.5% | 70.2% / 68.0% | 76.6% / 70.9% |
+| **`anotheropencc`** | **95.2% / 88.5%** | **99.5% / 88.4%** | **98.5% / 88.6%** |
 
----
+### Speed & Memory — Apple Silicon, Single-Threaded
+
+| Converter | Peak RAM | Throughput | Load Time |
+|---|---:|---:|---:|
+| OpenCC 1.4.2 | 43.6 MB | 0.71M chars/s | ~40 ms |
+| `zhconv` | 43.0 MB | 3.58M chars/s | ~15 ms |
+| **`anotheropencc`** | **3.17 MB** | **4.16M chars/s** | **0.09 ms** |
 
 ## Quick Start
 
@@ -68,7 +72,11 @@ let conv = Converter::from_bytes(mmap.as_bytes())?;
 assert_eq!(conv.convert("游唔游水"), "游唔游水");
 ```
 
-**Design:** 1:1 chars (~90%+) use a flat $O(1)$ table; only the ~259 ambiguous 1:N chars run a tiny NEON INT8 `±4` window MLP + hashed local n-gram residual, strictly masked to valid candidates (zero hallucination, zero external ML runtimes).
+## How it works
+
+Unambiguous characters use a fast $O(1)$ lookup table. Only ~259 ambiguous characters require a tiny context-aware INT8 neural model with local n-gram features.
+
+The model selects only from valid character mappings, keeping conversion fast and lightweight without external ML runtimes.
 
 ## License
 
