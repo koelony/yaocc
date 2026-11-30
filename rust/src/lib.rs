@@ -1,8 +1,10 @@
-//! anotheropencc: Ultra-lightweight, zero-dependency, mmap-friendly S2HK/T2S converter.
+//! anotheropencc: Ultra-lightweight, zero-dependency, mmap-friendly bidirectional
+//! Simplified <-> Hong Kong Traditional Chinese (Cantonese) converter.
 //!
 //! - Zero external crates (no tflite, no onnxruntime, no torch).
-//! - Zero-copy borrowed slices directly over an `mmap`'d `.aocc` file (~0 KB heap on load).
-//! - O(1) flat LUT for 1:1 CJK characters; tiny INT8 2-layer SiLU MLP only on ambiguous chars.
+//! - Supports unified bidirectional `AOCC04` (shared embeddings + `s2hk` + `hk2s`).
+//! - Zero-copy borrowed slices directly over an `mmap`'d `.aocc` file.
+//! - O(1) flat LUT for 1:1 CJK chars; NEON INT8 2-layer ReLU MLP + hashed n-gram residual on ambiguous chars.
 
 use std::fs::File;
 use std::io;
@@ -20,6 +22,12 @@ const EOS_ID: u16 = 2;
 const UNK_ID: u16 = 3;
 const ENG_ID: u16 = 4;
 const NUM_ID: u16 = 5;
+
+#[derive(Copy, Clone, Debug, Eq, PartialEq)]
+pub enum Direction {
+    S2Hk = 0,
+    Hk2S = 1,
+}
 
 /// Minimal zero-dependency read-only POSIX mmap wrapper.
 pub struct MmapFile {
@@ -50,7 +58,7 @@ impl MmapFile {
     pub fn open<P: AsRef<Path>>(path: P) -> io::Result<Self> {
         let file = File::open(path)?;
         let len = file.metadata()?.len() as usize;
-        if len < 128 {
+        if len < 256 {
             return Err(io::Error::new(io::ErrorKind::InvalidData, "file too small"));
         }
         let ptr = unsafe {
@@ -83,12 +91,8 @@ impl Drop for MmapFile {
     }
 }
 
-/// Zero-copy borrowed converter view over an `AOCC01` byte buffer (e.g. `MmapFile` or `include_bytes!`).
-pub struct Converter<'a> {
-    use_relu: bool,
-    vocab_size: usize,
-    embed_dim: usize,
-    window: usize,
+struct DirHead<'a> {
+    prepass_1to1: bool,
     h1: usize,
     h2: usize,
     ngram_buckets: usize,
@@ -97,14 +101,10 @@ pub struct Converter<'a> {
 
     cjk_conv_lut: &'a [u32],
     extra_conv: &'a [[u32; 2]],
-    cjk_emb_lut: &'a [u16],
-    extra_emb: &'a [[u32; 2]],
     amb_meta: &'a [[u16; 2]],
     amb_def_emb: &'a [u16],
     cand_chars: &'a [u32],
 
-    embed_q: &'a [i8],
-    embed_s: &'a [f32],
     fc1_q: &'a [i8],
     fc1_s: &'a [f32],
     fc1_b: &'a [f32],
@@ -117,6 +117,21 @@ pub struct Converter<'a> {
     ngram_q: &'a [i8],
 }
 
+/// Zero-copy borrowed converter view over an `AOCC04` (or legacy `AOCC03`) byte buffer.
+pub struct Converter<'a> {
+    vocab_size: usize,
+    embed_dim: usize,
+    window: usize,
+
+    cjk_emb_lut: &'a [u16],
+    extra_emb: &'a [[u32; 2]],
+    embed_q: &'a [i8],
+    embed_s: &'a [f32],
+
+    s2hk: DirHead<'a>,
+    hk2s: Option<DirHead<'a>>,
+}
+
 #[inline]
 fn read_u32(bytes: &[u8], off: usize) -> u32 {
     u32::from_le_bytes([bytes[off], bytes[off + 1], bytes[off + 2], bytes[off + 3]])
@@ -125,6 +140,21 @@ fn read_u32(bytes: &[u8], off: usize) -> u32 {
 #[inline]
 fn read_f32(bytes: &[u8], off: usize) -> f32 {
     f32::from_le_bytes([bytes[off], bytes[off + 1], bytes[off + 2], bytes[off + 3]])
+}
+
+fn cast_slice<'a, T>(bytes: &'a [u8], offset: usize, count: usize) -> Result<&'a [T], &'static str> {
+    let byte_len = count
+        .checked_mul(std::mem::size_of::<T>())
+        .ok_or("size overflow")?;
+    let end = offset.checked_add(byte_len).ok_or("offset overflow")?;
+    if end > bytes.len() {
+        return Err("truncated AOCC file");
+    }
+    let ptr = unsafe { bytes.as_ptr().add(offset) };
+    if (ptr as usize) % std::mem::align_of::<T>() != 0 {
+        return Err("unaligned slice in AOCC file");
+    }
+    Ok(unsafe { slice::from_raw_parts(ptr as *const T, count) })
 }
 
 #[inline(always)]
@@ -161,27 +191,6 @@ fn compute_ngram_hashes(amb_idx: usize, win: &[u16; 8], mask: u64) -> [usize; 7]
     ]
 }
 
-fn cast_slice<'a, T>(bytes: &'a [u8], offset: usize, count: usize) -> Result<&'a [T], &'static str> {
-    let byte_len = count
-        .checked_mul(std::mem::size_of::<T>())
-        .ok_or("size overflow")?;
-    let end = offset.checked_add(byte_len).ok_or("offset overflow")?;
-    if end > bytes.len() {
-        return Err("truncated AOCC file");
-    }
-    let ptr = unsafe { bytes.as_ptr().add(offset) };
-    if (ptr as usize) % std::mem::align_of::<T>() != 0 {
-        return Err("unaligned slice in AOCC file");
-    }
-    Ok(unsafe { slice::from_raw_parts(ptr as *const T, count) })
-}
-
-#[inline(always)]
-fn silu(x: f32) -> f32 {
-    x / (1.0 + (-x).exp())
-}
-
-/// Quantize a float32 slice into symmetric INT8 `q` and return its dequant scale (max_abs / 127.0).
 #[inline(always)]
 fn quantize_f32_to_i8(x: &[f32], q: &mut [i8]) -> f32 {
     let mut max_abs = 0.0f32;
@@ -302,78 +311,83 @@ pub struct Scratch {
     amb_positions: Vec<(usize, usize, usize)>,
 }
 
+fn parse_dir_head<'a>(bytes: &'a [u8], hdr_off: usize, in_dim: usize) -> Result<DirHead<'a>, &'static str> {
+    let h = |idx: usize| read_u32(bytes, hdr_off + idx * 4) as usize;
+    let prepass_1to1 = h(0) != 0;
+    let h1 = h(1);
+    let h2 = h(2);
+    let num_amb = h(3);
+    let total_slots = h(4);
+    let num_extra_conv = h(5);
+    let ngram_buckets = h(6);
+    let ngram_arity = h(7);
+    let ngram_scale = read_f32(bytes, hdr_off + 23 * 4);
+
+    Ok(DirHead {
+        prepass_1to1,
+        h1,
+        h2,
+        ngram_buckets,
+        ngram_arity,
+        ngram_scale,
+        cjk_conv_lut: cast_slice(bytes, h(8), CJK_LEN)?,
+        extra_conv: cast_slice(bytes, h(9), num_extra_conv)?,
+        amb_meta: cast_slice(bytes, h(10), num_amb)?,
+        amb_def_emb: cast_slice(bytes, h(11), num_amb)?,
+        cand_chars: cast_slice(bytes, h(12), total_slots)?,
+        fc1_q: cast_slice(bytes, h(13), h1 * in_dim)?,
+        fc1_s: cast_slice(bytes, h(14), h1)?,
+        fc1_b: cast_slice(bytes, h(15), h1)?,
+        fc2_q: cast_slice(bytes, h(16), h2 * h1)?,
+        fc2_s: cast_slice(bytes, h(17), h2)?,
+        fc2_b: cast_slice(bytes, h(18), h2)?,
+        out_q: cast_slice(bytes, h(19), total_slots * h2)?,
+        out_s: cast_slice(bytes, h(20), total_slots)?,
+        out_b: cast_slice(bytes, h(21), total_slots)?,
+        ngram_q: cast_slice(bytes, h(22), ngram_buckets * ngram_arity)?,
+    })
+}
+
 impl<'a> Converter<'a> {
     pub fn from_bytes(bytes: &'a [u8]) -> Result<Self, &'static str> {
-        if bytes.len() < 128 {
-            return Err("file too small");
+        if bytes.len() < 256 || &bytes[0..8] != b"AOCC04\0\0" {
+            return Err("invalid AOCC04 magic");
         }
-        let (use_relu, has_ngram) = match &bytes[0..8] {
-            b"AOCC01\0\0" => (false, false),
-            b"AOCC02\0\0" => (true, false),
-            b"AOCC03\0\0" => (true, true),
-            _ => return Err("invalid AOCC magic"),
-        };
         let h = |idx: usize| read_u32(bytes, 8 + idx * 4) as usize;
         let vocab_size = h(0);
         let embed_dim = h(1);
         let window = h(2);
-        let h1 = h(3);
-        let h2 = h(4);
-        let num_amb = h(5);
-        let total_slots = h(6);
-        let num_extra_conv = h(7);
-        let num_extra_emb = h(8);
-
+        let num_dirs = h(3);
+        let num_extra_emb = h(4);
         let in_dim = 2 * window * embed_dim;
-        let (ngram_buckets, ngram_arity, ngram_scale, ngram_q) = if has_ngram {
-            let nb = h(28);
-            let na = h(29);
-            let off_ng = h(30);
-            let sc = read_f32(bytes, 8 + 31 * 4);
-            (nb, na, sc, cast_slice(bytes, off_ng, nb * na)?)
+
+        let s2hk = parse_dir_head(bytes, 64, in_dim)?;
+        let hk2s = if num_dirs >= 2 {
+            Some(parse_dir_head(bytes, 160, in_dim)?)
         } else {
-            (0, 0, 0.0, &[][..])
+            None
         };
 
         Ok(Self {
-            use_relu,
             vocab_size,
             embed_dim,
             window,
-            h1,
-            h2,
-            ngram_buckets,
-            ngram_arity,
-            ngram_scale,
-            cjk_conv_lut: cast_slice(bytes, h(9), CJK_LEN)?,
-            extra_conv: cast_slice(bytes, h(10), num_extra_conv)?,
-            cjk_emb_lut: cast_slice(bytes, h(11), CJK_LEN)?,
-            extra_emb: cast_slice(bytes, h(12), num_extra_emb)?,
-            amb_meta: cast_slice(bytes, h(13), num_amb)?,
-            amb_def_emb: cast_slice(bytes, h(14), num_amb)?,
-            cand_chars: cast_slice(bytes, h(15), total_slots)?,
-            embed_q: cast_slice(bytes, h(16), vocab_size * embed_dim)?,
-            embed_s: cast_slice(bytes, h(17), vocab_size)?,
-            fc1_q: cast_slice(bytes, h(18), h1 * in_dim)?,
-            fc1_s: cast_slice(bytes, h(19), h1)?,
-            fc1_b: cast_slice(bytes, h(20), h1)?,
-            fc2_q: cast_slice(bytes, h(21), h2 * h1)?,
-            fc2_s: cast_slice(bytes, h(22), h2)?,
-            fc2_b: cast_slice(bytes, h(23), h2)?,
-            out_q: cast_slice(bytes, h(24), total_slots * h2)?,
-            out_s: cast_slice(bytes, h(25), total_slots)?,
-            out_b: cast_slice(bytes, h(26), total_slots)?,
-            ngram_q,
+            cjk_emb_lut: cast_slice(bytes, h(5), CJK_LEN)?,
+            extra_emb: cast_slice(bytes, h(6), num_extra_emb)?,
+            embed_q: cast_slice(bytes, h(7), vocab_size * embed_dim)?,
+            embed_s: cast_slice(bytes, h(8), vocab_size)?,
+            s2hk,
+            hk2s,
         })
     }
 
     #[inline(always)]
-    fn lookup_conv(&self, cp: u32) -> u32 {
+    fn lookup_conv(dir: &DirHead<'a>, cp: u32) -> u32 {
         if cp >= CJK_START && cp <= CJK_END {
-            unsafe { *self.cjk_conv_lut.get_unchecked((cp - CJK_START) as usize) }
-        } else if !self.extra_conv.is_empty() {
-            match self.extra_conv.binary_search_by_key(&cp, |pair| pair[0]) {
-                Ok(idx) => self.extra_conv[idx][1],
+            unsafe { *dir.cjk_conv_lut.get_unchecked((cp - CJK_START) as usize) }
+        } else if !dir.extra_conv.is_empty() {
+            match dir.extra_conv.binary_search_by_key(&cp, |pair| pair[0]) {
+                Ok(idx) => dir.extra_conv[idx][1],
                 Err(_) => 0,
             }
         } else {
@@ -396,22 +410,20 @@ impl<'a> Converter<'a> {
     }
 
     #[inline]
-    fn disambiguate(&self, tok_ids: &[u16], tok_pos: usize, amb_idx: usize) -> char {
+    fn disambiguate(&self, dir: &DirHead<'a>, tok_ids: &[u16], tok_pos: usize, amb_idx: usize) -> char {
         let d = self.embed_dim;
         let w = self.window;
         let in_dim = 2 * w * d;
         let l = tok_ids.len();
 
-        // Stack-allocated scratch buffers (zero heap allocation!)
         let mut x = [0.0f32; 512];
         let mut x_q = [0i8; 512];
         let mut h1_buf = [0.0f32; 256];
         let mut h1_q = [0i8; 256];
         let mut h2_buf = [0.0f32; 128];
         let mut h2_q = [0i8; 128];
-
-        // 1. Gather ±window embeddings directly from mmap INT8 table (also record win_ids for n-gram residual)
         let mut win_ids = [0u16; 8];
+
         let mut slot = 0usize;
         for off in -(w as isize)..=(w as isize) {
             if off == 0 {
@@ -427,7 +439,6 @@ impl<'a> Converter<'a> {
             };
             win_ids[slot] = tid_u16;
             let tid = tid_u16 as usize;
-
             let dst = &mut x[slot * d..(slot + 1) * d];
             if tid == PAD_ID as usize || tid >= self.vocab_size {
                 for v in dst.iter_mut() {
@@ -443,91 +454,72 @@ impl<'a> Converter<'a> {
             slot += 1;
         }
 
-        // 2. fc1 (4-row unrolled NEON int8xint8) + activation
         let x_scale = quantize_f32_to_i8(&x[..in_dim], &mut x_q[..in_dim]);
         let xq_slice = &x_q[..in_dim];
         let mut r = 0usize;
-        while r + 4 <= self.h1 {
+        while r + 4 <= dir.h1 {
             let d4 = dot4_i8_i8(
                 xq_slice,
-                &self.fc1_q[r * in_dim..(r + 1) * in_dim],
-                &self.fc1_q[(r + 1) * in_dim..(r + 2) * in_dim],
-                &self.fc1_q[(r + 2) * in_dim..(r + 3) * in_dim],
-                &self.fc1_q[(r + 3) * in_dim..(r + 4) * in_dim],
+                &dir.fc1_q[r * in_dim..(r + 1) * in_dim],
+                &dir.fc1_q[(r + 1) * in_dim..(r + 2) * in_dim],
+                &dir.fc1_q[(r + 2) * in_dim..(r + 3) * in_dim],
+                &dir.fc1_q[(r + 3) * in_dim..(r + 4) * in_dim],
             );
             for k in 0..4 {
-                let acc = (d4[k] as f32) * (x_scale * self.fc1_s[r + k]) + self.fc1_b[r + k];
-                h1_buf[r + k] = if self.use_relu {
-                    if acc > 0.0 { acc } else { 0.0 }
-                } else {
-                    silu(acc)
-                };
+                let acc = (d4[k] as f32) * (x_scale * dir.fc1_s[r + k]) + dir.fc1_b[r + k];
+                h1_buf[r + k] = if acc > 0.0 { acc } else { 0.0 };
             }
             r += 4;
         }
-        while r < self.h1 {
-            let row = &self.fc1_q[r * in_dim..(r + 1) * in_dim];
-            let acc = (dot_i8_i8(xq_slice, row) as f32) * (x_scale * self.fc1_s[r]) + self.fc1_b[r];
-            h1_buf[r] = if self.use_relu {
-                if acc > 0.0 { acc } else { 0.0 }
-            } else {
-                silu(acc)
-            };
+        while r < dir.h1 {
+            let row = &dir.fc1_q[r * in_dim..(r + 1) * in_dim];
+            let acc = (dot_i8_i8(xq_slice, row) as f32) * (x_scale * dir.fc1_s[r]) + dir.fc1_b[r];
+            h1_buf[r] = if acc > 0.0 { acc } else { 0.0 };
             r += 1;
         }
 
-        // 3. fc2 (4-row unrolled NEON int8xint8) + activation
-        let h1_scale = quantize_f32_to_i8(&h1_buf[..self.h1], &mut h1_q[..self.h1]);
-        let h1q_slice = &h1_q[..self.h1];
+        let h1_scale = quantize_f32_to_i8(&h1_buf[..dir.h1], &mut h1_q[..dir.h1]);
+        let h1q_slice = &h1_q[..dir.h1];
         let mut r = 0usize;
-        while r + 4 <= self.h2 {
+        while r + 4 <= dir.h2 {
             let d4 = dot4_i8_i8(
                 h1q_slice,
-                &self.fc2_q[r * self.h1..(r + 1) * self.h1],
-                &self.fc2_q[(r + 1) * self.h1..(r + 2) * self.h1],
-                &self.fc2_q[(r + 2) * self.h1..(r + 3) * self.h1],
-                &self.fc2_q[(r + 3) * self.h1..(r + 4) * self.h1],
+                &dir.fc2_q[r * dir.h1..(r + 1) * dir.h1],
+                &dir.fc2_q[(r + 1) * dir.h1..(r + 2) * dir.h1],
+                &dir.fc2_q[(r + 2) * dir.h1..(r + 3) * dir.h1],
+                &dir.fc2_q[(r + 3) * dir.h1..(r + 4) * dir.h1],
             );
             for k in 0..4 {
-                let acc = (d4[k] as f32) * (h1_scale * self.fc2_s[r + k]) + self.fc2_b[r + k];
-                h2_buf[r + k] = if self.use_relu {
-                    if acc > 0.0 { acc } else { 0.0 }
-                } else {
-                    silu(acc)
-                };
+                let acc = (d4[k] as f32) * (h1_scale * dir.fc2_s[r + k]) + dir.fc2_b[r + k];
+                h2_buf[r + k] = if acc > 0.0 { acc } else { 0.0 };
             }
             r += 4;
         }
-        while r < self.h2 {
-            let row = &self.fc2_q[r * self.h1..(r + 1) * self.h1];
-            let acc = (dot_i8_i8(h1q_slice, row) as f32) * (h1_scale * self.fc2_s[r]) + self.fc2_b[r];
-            h2_buf[r] = if self.use_relu {
-                if acc > 0.0 { acc } else { 0.0 }
-            } else {
-                silu(acc)
-            };
+        while r < dir.h2 {
+            let row = &dir.fc2_q[r * dir.h1..(r + 1) * dir.h1];
+            let acc = (dot_i8_i8(h1q_slice, row) as f32) * (h1_scale * dir.fc2_s[r]) + dir.fc2_b[r];
+            h2_buf[r] = if acc > 0.0 { acc } else { 0.0 };
             r += 1;
         }
 
-        // 4. Candidate-masked output head + optional Hashed N-gram Residual (AOCC03)
-        let h2_scale = quantize_f32_to_i8(&h2_buf[..self.h2], &mut h2_q[..self.h2]);
-        let [cand_off, cand_cnt] = self.amb_meta[amb_idx];
+        let h2_scale = quantize_f32_to_i8(&h2_buf[..dir.h2], &mut h2_q[..dir.h2]);
+        let [cand_off, cand_cnt] = dir.amb_meta[amb_idx];
         let cand_off = cand_off as usize;
         let cand_cnt = cand_cnt as usize;
-        let h2q_slice = &h2_q[..self.h2];
+        let h2q_slice = &h2_q[..dir.h2];
 
         let mut ng_bonus = [0.0f32; 8];
-        if self.ngram_buckets > 0 {
-            let hashes = compute_ngram_hashes(amb_idx, &win_ids, (self.ngram_buckets - 1) as u64);
-            let na = self.ngram_arity;
+        if dir.ngram_buckets > 0 {
+            let hashes = compute_ngram_hashes(amb_idx, &win_ids, (dir.ngram_buckets - 1) as u64);
+            let na = dir.ngram_arity;
             for &h_idx in &hashes {
                 let base = h_idx * na;
                 for k in 0..cand_cnt {
-                    ng_bonus[k] += unsafe { *self.ngram_q.get_unchecked(base + k) } as f32;
+                    ng_bonus[k] += unsafe { *dir.ngram_q.get_unchecked(base + k) } as f32;
                 }
             }
             for k in 0..cand_cnt {
-                ng_bonus[k] *= self.ngram_scale;
+                ng_bonus[k] *= dir.ngram_scale;
             }
         }
 
@@ -535,9 +527,9 @@ impl<'a> Converter<'a> {
         let mut best_score = f32::NEG_INFINITY;
         for k in 0..cand_cnt {
             let s_idx = cand_off + k;
-            let row = &self.out_q[s_idx * self.h2..(s_idx + 1) * self.h2];
-            let score = (dot_i8_i8(h2q_slice, row) as f32) * (h2_scale * self.out_s[s_idx])
-                + self.out_b[s_idx]
+            let row = &dir.out_q[s_idx * dir.h2..(s_idx + 1) * dir.h2];
+            let score = (dot_i8_i8(h2q_slice, row) as f32) * (h2_scale * dir.out_s[s_idx])
+                + dir.out_b[s_idx]
                 + ng_bonus[k];
             if score > best_score {
                 best_score = score;
@@ -545,16 +537,20 @@ impl<'a> Converter<'a> {
             }
         }
 
-        let out_cp = self.cand_chars[cand_off + best_k];
-        char::from_u32(out_cp).unwrap_or('?')
+        char::from_u32(dir.cand_chars[cand_off + best_k]).unwrap_or('?')
     }
 
-    /// Convert input string into `out` using reusable `scratch` (zero per-call heap allocations).
-    pub fn convert_into(&self, input: &str, scratch: &mut Scratch, out: &mut String) {
+    /// Convert `input` in the chosen direction into `out` using reusable `scratch` (zero per-call heap allocs).
+    pub fn convert_into(&self, input: &str, direction: Direction, scratch: &mut Scratch, out: &mut String) {
+        let dir = match direction {
+            Direction::S2Hk => &self.s2hk,
+            Direction::Hk2S => self.hk2s.as_ref().expect("model does not contain hk2s head"),
+        };
+
         out.clear();
         let mut has_amb = false;
         for ch in input.chars() {
-            if (self.lookup_conv(ch as u32) & 0x8000_0000) != 0 {
+            if (Self::lookup_conv(dir, ch as u32) & 0x8000_0000) != 0 {
                 has_amb = true;
                 break;
             }
@@ -562,7 +558,7 @@ impl<'a> Converter<'a> {
 
         if !has_amb {
             for ch in input.chars() {
-                let v = self.lookup_conv(ch as u32);
+                let v = Self::lookup_conv(dir, ch as u32);
                 if v == 0 {
                     out.push(ch);
                 } else {
@@ -596,17 +592,18 @@ impl<'a> Converter<'a> {
             } else {
                 let ch = input[i..].chars().next().unwrap();
                 let cp = ch as u32;
-                let v = self.lookup_conv(cp);
+                let v = Self::lookup_conv(dir, cp);
                 let tok_idx = scratch.tok_ids.len();
                 let out_idx = scratch.out_chars.len();
                 if (v & 0x8000_0000) != 0 {
                     let amb_idx = (v & 0x7FFF_FFFF) as usize;
-                    scratch.tok_ids.push(self.amb_def_emb[amb_idx]);
+                    scratch.tok_ids.push(dir.amb_def_emb[amb_idx]);
                     scratch.out_chars.push(ch);
                     scratch.amb_positions.push((out_idx, tok_idx, amb_idx));
                 } else if v != 0 {
                     let mapped_ch = unsafe { char::from_u32_unchecked(v) };
-                    let tid = self.lookup_emb(v);
+                    let emb_cp = if dir.prepass_1to1 { v } else { cp };
+                    let tid = self.lookup_emb(emb_cp);
                     scratch.tok_ids.push(if tid != UNK_ID { tid } else { self.lookup_emb(cp) });
                     scratch.out_chars.push(mapped_ch);
                 } else {
@@ -618,7 +615,7 @@ impl<'a> Converter<'a> {
         }
 
         for &(out_idx, tok_idx, amb_idx) in &scratch.amb_positions {
-            scratch.out_chars[out_idx] = self.disambiguate(&scratch.tok_ids, tok_idx, amb_idx);
+            scratch.out_chars[out_idx] = self.disambiguate(dir, &scratch.tok_ids, tok_idx, amb_idx);
         }
 
         for &c in &scratch.out_chars {
@@ -626,11 +623,21 @@ impl<'a> Converter<'a> {
         }
     }
 
-    /// Convert input string. Uses zero-ML fast-path if no ambiguous characters are present.
-    pub fn convert(&self, input: &str) -> String {
+    pub fn s2hk(&self, input: &str) -> String {
         let mut scratch = Scratch::default();
         let mut out = String::with_capacity(input.len());
-        self.convert_into(input, &mut scratch, &mut out);
+        self.convert_into(input, Direction::S2Hk, &mut scratch, &mut out);
         out
+    }
+
+    pub fn hk2s(&self, input: &str) -> String {
+        let mut scratch = Scratch::default();
+        let mut out = String::with_capacity(input.len());
+        self.convert_into(input, Direction::Hk2S, &mut scratch, &mut out);
+        out
+    }
+
+    pub fn convert(&self, input: &str) -> String {
+        self.s2hk(input)
     }
 }

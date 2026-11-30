@@ -342,7 +342,7 @@
     <header>
       <div class="title-group">
         <h1>anotheropencc</h1>
-        <span class="subtitle" id="subtitle">簡體 → 香港繁體中文</span>
+        <button id="swapDirBtn" title="Swap direction">簡體 → 香港繁體 ⇄</button>
       </div>
       <div class="header-right">
         <div class="status" id="status">
@@ -425,17 +425,21 @@
     const highlightToggle = document.getElementById("highlightToggle");
     const popover = document.getElementById("popover");
     const langBtn = document.getElementById("langBtn");
+    const swapDirBtn = document.getElementById("swapDirBtn");
 
     const I18N = {
       zh: {
-        title: "anotheropencc — 簡體轉香港繁體中文",
-        subtitle: "簡體 → 香港繁體中文",
+        title: "anotheropencc — 香港簡繁轉換工具",
+        dirS2Hk: "簡體 → 香港繁體 ⇄",
+        dirHk2S: "香港繁體 → 簡體 ⇄",
         loading: "載入中…",
         ready: "離線就緒",
         loadErr: (m) => `載入失敗：${m}`,
         langBtn: "EN",
-        inLabel: "簡體／混合中文",
-        outLabel: "香港繁體中文",
+        inS2Hk: "簡體／混合中文",
+        outS2Hk: "香港繁體中文",
+        inHk2S: "香港繁體中文",
+        outHk2S: "簡體中文",
         sample: "範例",
         openFile: "開啟檔案",
         paste: "貼上",
@@ -453,14 +457,17 @@
         footer: "100% 本地私隱離線運行 · MIT 授權",
       },
       en: {
-        title: "anotheropencc — Simplified to HK Traditional Chinese",
-        subtitle: "Simplified → Hong Kong Traditional Chinese",
+        title: "anotheropencc — Simplified ⇄ HK Traditional Chinese",
+        dirS2Hk: "Simplified → HK Traditional ⇄",
+        dirHk2S: "HK Traditional → Simplified ⇄",
         loading: "Loading…",
         ready: "Offline ready",
         loadErr: (m) => `Load error: ${m}`,
         langBtn: "繁體中文",
-        inLabel: "Simplified / Mixed Chinese",
-        outLabel: "Hong Kong Traditional",
+        inS2Hk: "Simplified / Mixed Chinese",
+        outS2Hk: "Hong Kong Traditional",
+        inHk2S: "Hong Kong Traditional",
+        outHk2S: "Simplified Chinese",
         sample: "Sample",
         openFile: "Open file",
         paste: "Paste",
@@ -480,6 +487,7 @@
     };
 
     let lang = localStorage.getItem("aocc_lang") || ((navigator.language || "").toLowerCase().startsWith("zh") ? "zh" : "en");
+    let direction = "s2hk";
     let modelReady = false;
     let loadErrMsg = null;
 
@@ -487,10 +495,10 @@
       const t = I18N[lang];
       document.documentElement.lang = lang === "zh" ? "zh-HK" : "en";
       document.title = t.title;
-      document.getElementById("subtitle").textContent = t.subtitle;
+      swapDirBtn.textContent = direction === "s2hk" ? t.dirS2Hk : t.dirHk2S;
       langBtn.textContent = t.langBtn;
-      document.getElementById("inLabel").textContent = t.inLabel;
-      document.getElementById("outLabel").textContent = t.outLabel;
+      document.getElementById("inLabel").textContent = direction === "s2hk" ? t.inS2Hk : t.inHk2S;
+      document.getElementById("outLabel").textContent = direction === "s2hk" ? t.outS2Hk : t.outHk2S;
       sampleBtn.textContent = t.sample;
       document.getElementById("fileBtnText").textContent = t.openFile;
       pasteBtn.textContent = t.paste;
@@ -504,6 +512,14 @@
       statusText.textContent = loadErrMsg ? t.loadErr(loadErrMsg) : (modelReady ? t.ready : t.loading);
       renderOutput();
     }
+
+    swapDirBtn.addEventListener("click", () => {
+      const prevOut = getFinalText();
+      direction = direction === "s2hk" ? "hk2s" : "s2hk";
+      if (prevOut) inputBox.value = prevOut;
+      applyLang();
+      runConvert();
+    });
 
     langBtn.addEventListener("click", () => {
       lang = lang === "zh" ? "en" : "zh";
@@ -576,7 +592,7 @@
       overrides.clear();
       const text = inputBox.value;
       if (conv && text) {
-        lastResult = conv.convertDetailed(text);
+        lastResult = conv.convertDetailed(text, direction);
       } else {
         lastResult = null;
       }
@@ -639,10 +655,17 @@
     highlightToggle.addEventListener("change", renderOutput);
 
     sampleBtn.addEventListener("click", () => {
-      inputBox.value =
-        "听日游唔游水？游完水冲唔冲凉？件衫干唔干净？\n" +
-        "佢系咪已经 send 咗 email？我做晒功课喇，唔该晒！\n" +
-        "陶杰今日写咗篇专栏，周杰伦嚟香港开演唱会，余文乐系香港演员。";
+      if (direction === "s2hk") {
+        inputBox.value =
+          "去唔去游水？游完水冲唔冲凉？件衫干唔干净？\n" +
+          "佢系咪已经 send 咗 email？我做晒功课喇，唔该晒！\n" +
+          "陶杰今日写咗篇专栏，周杰伦嚟香港开演唱会，余文乐系香港演员。";
+      } else {
+        inputBox.value =
+          "乾隆皇帝去過江南，呢間房好乾淨，扭轉乾坤。\n" +
+          "佢係著名作家，已經睡著咗；反覆思考覆蓋全香港。\n" +
+          "去瞭望台睇風景，我好瞭解佢，唔好搵藉口。";
+      }
       runConvert();
       inputBox.focus();
     });
@@ -710,10 +733,10 @@
 
     applyLang();
 
-    // Load model
+    // Load unified bidirectional model (s2hk + hk2s sharing one embedding table)
     (async () => {
       try {
-        const resp = await fetch("./s2hk.aocc");
+        const resp = await fetch("./anotheropencc.aocc");
         if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
         conv = new AoccConverter(await resp.arrayBuffer());
         modelReady = true;

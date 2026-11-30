@@ -4,7 +4,7 @@
 
 **Stop turning correct Cantonese into incorrect Traditional Chinese.**
 
-A fast, lightweight, context-aware Simplified → Traditional Chinese (Hong Kong / Cantonese) converter written in pure Rust.
+A fast, lightweight, context-aware **bidirectional** Simplified ⇄ Traditional Chinese (Hong Kong / Cantonese) converter written in pure Rust & TypeScript — both `s2hk` and `hk2s` share a single 2.18 MB `mmap` model.
 
 **[Try the Free Online Converter →](https://ming030890.github.io/anotheropencc/)** — 100% client-side, supports `.txt`/`.srt`, no uploads.
 
@@ -61,15 +61,17 @@ I built `anotheropencc` to fix these mistakes without sacrificing speed or requi
 
 ```bash
 cd rust && RUSTFLAGS="-C target-cpu=native" cargo build --release
-printf "冲唔冲凉\n佢系咪已经 send 咗 email\n" | ./target/release/anotheropencc ../models/s2hk.aocc
+printf "冲唔冲凉\n佢系咪已经 send 咗 email\n" | ./target/release/anotheropencc ../models/anotheropencc.aocc
+printf "乾隆皇帝去過江南，呢間房好乾淨\n" | ./target/release/anotheropencc ../models/anotheropencc.aocc --hk2s
 ```
 
 ```rust
 use anotheropencc::{Converter, MmapFile};
 
-let mmap = MmapFile::open("models/s2hk.aocc")?;
+let mmap = MmapFile::open("models/anotheropencc.aocc")?;
 let conv = Converter::from_bytes(mmap.as_bytes())?;
-assert_eq!(conv.convert("冲唔冲凉"), "沖唔沖涼");
+assert_eq!(conv.s2hk("冲唔冲凉"), "沖唔沖涼");
+assert_eq!(conv.hk2s("乾隆皇帝去過江南，呢間房好乾淨"), "乾隆皇帝去过江南，呢间房好干净");
 ```
 
 **TypeScript / JavaScript** (Node.js, Bun, Deno, or Browser — zero dependencies, see [`ts/`](ts/)):
@@ -78,8 +80,9 @@ assert_eq!(conv.convert("冲唔冲凉"), "沖唔沖涼");
 import fs from "node:fs";
 import { AoccConverter } from "./ts/src/index.ts";
 
-const conv = AoccConverter.fromBytes(fs.readFileSync("models/s2hk.aocc"));
-console.log(conv.convert("冲唔冲凉")); // 沖唔沖涼
+const conv = AoccConverter.fromBytes(fs.readFileSync("models/anotheropencc.aocc"));
+console.log(conv.s2hk("冲唔冲凉")); // 沖唔沖涼
+console.log(conv.hk2s("乾隆皇帝去過江南，呢間房好乾淨")); // 乾隆皇帝去过江南，呢间房好干净
 ```
 
 ## How it works

@@ -4,7 +4,7 @@
 
 **唔好再將啱嘅廣東話轉錯做錯嘅繁體字。**
 
-快速、輕量、支援上下文語境嘅純 Rust **簡體 → 繁體中文（香港／廣東話）** 轉換器。
+快速、輕量、支援上下文語境嘅純 Rust & TypeScript **雙向** 簡體 ⇄ 繁體中文（香港／廣東話）轉換器——`s2hk` 同 `hk2s` 共用同一套詞嵌入表，單一模型僅 2.18 MB。
 
 **[免費網上轉換工具 →](https://ming030890.github.io/anotheropencc/)** — 100% 瀏覽器本地運行，支援 `.txt`／`.srt`，唔會上傳文字。
 
@@ -61,15 +61,17 @@
 
 ```bash
 cd rust && RUSTFLAGS="-C target-cpu=native" cargo build --release
-printf "冲唔冲凉\n佢系咪已经 send 咗 email\n" | ./target/release/anotheropencc ../models/s2hk.aocc
+printf "冲唔冲凉\n佢系咪已经 send 咗 email\n" | ./target/release/anotheropencc ../models/anotheropencc.aocc
+printf "乾隆皇帝去過江南，呢間房好乾淨\n" | ./target/release/anotheropencc ../models/anotheropencc.aocc --hk2s
 ```
 
 ```rust
 use anotheropencc::{Converter, MmapFile};
 
-let mmap = MmapFile::open("models/s2hk.aocc")?;
+let mmap = MmapFile::open("models/anotheropencc.aocc")?;
 let conv = Converter::from_bytes(mmap.as_bytes())?;
-assert_eq!(conv.convert("冲唔冲凉"), "沖唔沖涼");
+assert_eq!(conv.s2hk("冲唔冲凉"), "沖唔沖涼");
+assert_eq!(conv.hk2s("乾隆皇帝去過江南，呢間房好乾淨"), "乾隆皇帝去过江南，呢间房好干净");
 ```
 
 **TypeScript / JavaScript**（支援 Node.js、Bun、Deno 同瀏覽器，零依賴，見 [`ts/`](ts/)）：
@@ -78,8 +80,9 @@ assert_eq!(conv.convert("冲唔冲凉"), "沖唔沖涼");
 import fs from "node:fs";
 import { AoccConverter } from "./ts/src/index.ts";
 
-const conv = AoccConverter.fromBytes(fs.readFileSync("models/s2hk.aocc"));
-console.log(conv.convert("冲唔冲凉")); // 沖唔沖涼
+const conv = AoccConverter.fromBytes(fs.readFileSync("models/anotheropencc.aocc"));
+console.log(conv.s2hk("冲唔冲凉")); // 沖唔沖涼
+console.log(conv.hk2s("乾隆皇帝去過江南，呢間房好乾淨")); // 乾隆皇帝去过江南，呢间房好干净
 ```
 
 ## 原理

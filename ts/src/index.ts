@@ -1,6 +1,7 @@
 /**
- * anotheropencc — Zero-dependency TypeScript AOCC02/AOCC03 INT8 inference engine.
- * Works in Node.js, Bun, Deno, and Browsers using the exact same .aocc binary as the Rust crate.
+ * anotheropencc — Zero-dependency TypeScript bidirectional AOCC04 INT8 inference engine.
+ * Supports both `s2hk` (Simplified -> HK Traditional) and `hk2s` (HK Traditional -> Simplified)
+ * in a single 2.18 MB model sharing one character embedding table.
  */
 
 const CJK_START = 0x4e00;
@@ -20,6 +21,8 @@ const M2 = 0xbf58476d1ce4e5b9n;
 const M3 = 0x94d049bb133111ebn;
 const M4 = 0x517cc1b727220a95n;
 
+export type Direction = "s2hk" | "hk2s";
+
 export interface CandidateScore {
   char: string;
   prob: number;
@@ -35,6 +38,35 @@ export interface ConvertResult {
   text: string;
   chars: string[];
   decisions: Map<number, AmbiguousDecision>;
+}
+
+interface DirHead {
+  prepass1to1: boolean;
+  h1: number;
+  h2: number;
+  numAmb: number;
+  totalSlots: number;
+  numExtraConv: number;
+  ngramBuckets: number;
+  ngramArity: number;
+  ngramScale: number;
+
+  cjkConvLut: Uint32Array;
+  extraConv: Uint32Array;
+  ambMeta: Uint16Array;
+  ambDefEmb: Uint16Array;
+  candChars: Uint32Array;
+
+  fc1Q: Int8Array;
+  fc1S: Float32Array;
+  fc1B: Float32Array;
+  fc2Q: Int8Array;
+  fc2S: Float32Array;
+  fc2B: Float32Array;
+  outQ: Int8Array;
+  outS: Float32Array;
+  outB: Float32Array;
+  ngramQ: Int8Array;
 }
 
 function mixHash(x: bigint, mask: bigint): number {
@@ -72,48 +104,65 @@ function isAsciiDigit(cp: number): boolean {
   return cp >= 48 && cp <= 57;
 }
 
+function parseDirHead(ab: ArrayBuffer, dv: DataView, hdrOff: number, inDim: number): DirHead {
+  const h = (idx: number): number => dv.getUint32(hdrOff + idx * 4, true);
+  const prepass1to1 = h(0) !== 0;
+  const h1 = h(1);
+  const h2 = h(2);
+  const numAmb = h(3);
+  const totalSlots = h(4);
+  const numExtraConv = h(5);
+  const ngramBuckets = h(6);
+  const ngramArity = h(7);
+  const ngramScale = dv.getFloat32(hdrOff + 23 * 4, true);
+
+  return {
+    prepass1to1,
+    h1,
+    h2,
+    numAmb,
+    totalSlots,
+    numExtraConv,
+    ngramBuckets,
+    ngramArity,
+    ngramScale,
+    cjkConvLut: new Uint32Array(ab, h(8), CJK_LEN),
+    extraConv: new Uint32Array(ab, h(9), numExtraConv * 2),
+    ambMeta: new Uint16Array(ab, h(10), numAmb * 2),
+    ambDefEmb: new Uint16Array(ab, h(11), numAmb),
+    candChars: new Uint32Array(ab, h(12), totalSlots),
+    fc1Q: new Int8Array(ab, h(13), h1 * inDim),
+    fc1S: new Float32Array(ab, h(14), h1),
+    fc1B: new Float32Array(ab, h(15), h1),
+    fc2Q: new Int8Array(ab, h(16), h2 * h1),
+    fc2S: new Float32Array(ab, h(17), h2),
+    fc2B: new Float32Array(ab, h(18), h2),
+    outQ: new Int8Array(ab, h(19), totalSlots * h2),
+    outS: new Float32Array(ab, h(20), totalSlots),
+    outB: new Float32Array(ab, h(21), totalSlots),
+    ngramQ: new Int8Array(ab, h(22), ngramBuckets * ngramArity),
+  };
+}
+
 export class AoccConverter {
   readonly vocabSize: number;
   readonly embedDim: number;
   readonly window: number;
-  readonly h1: number;
-  readonly h2: number;
-  readonly numAmb: number;
-  readonly totalSlots: number;
-  readonly numExtraConv: number;
-  readonly numExtraEmb: number;
   readonly inDim: number;
 
-  private readonly cjkConvLut: Uint32Array;
-  private readonly extraConv: Uint32Array;
+  private readonly numExtraEmb: number;
   private readonly cjkEmbLut: Uint16Array;
   private readonly extraEmb: Uint32Array;
-  private readonly ambMeta: Uint16Array;
-  private readonly ambDefEmb: Uint16Array;
-  private readonly candChars: Uint32Array;
-
   private readonly embedQ: Int8Array;
   private readonly embedS: Float32Array;
-  private readonly fc1Q: Int8Array;
-  private readonly fc1S: Float32Array;
-  private readonly fc1B: Float32Array;
-  private readonly fc2Q: Int8Array;
-  private readonly fc2S: Float32Array;
-  private readonly fc2B: Float32Array;
-  private readonly outQ: Int8Array;
-  private readonly outS: Float32Array;
-  private readonly outB: Float32Array;
 
-  private readonly ngramBuckets: number;
-  private readonly ngramArity: number;
-  private readonly ngramQ: Int8Array | null;
-  private readonly ngramScale: number;
+  private readonly s2hkHead: DirHead;
+  private readonly hk2sHead: DirHead | null;
 
   private readonly _x: Float32Array;
   private readonly _h1: Float32Array;
   private readonly _h2: Float32Array;
 
-  /** Create a converter from an ArrayBuffer or Uint8Array (e.g. Node Buffer or fetch().arrayBuffer()). */
   static fromBytes(data: ArrayBuffer | Uint8Array): AoccConverter {
     if (data instanceof ArrayBuffer) {
       return new AoccConverter(data);
@@ -128,70 +177,43 @@ export class AoccConverter {
       dv.getUint8(0), dv.getUint8(1), dv.getUint8(2),
       dv.getUint8(3), dv.getUint8(4), dv.getUint8(5)
     );
-    if (magic !== "AOCC03" && magic !== "AOCC02") {
-      throw new Error(`Unsupported AOCC magic: ${magic}`);
+    if (magic !== "AOCC04") {
+      throw new Error(`Unsupported AOCC magic: ${magic} (expected AOCC04)`);
     }
-    const hasNgram = magic === "AOCC03";
     const h = (idx: number): number => dv.getUint32(8 + idx * 4, true);
 
     this.vocabSize = h(0);
     this.embedDim = h(1);
     this.window = h(2);
-    this.h1 = h(3);
-    this.h2 = h(4);
-    this.numAmb = h(5);
-    this.totalSlots = h(6);
-    this.numExtraConv = h(7);
-    this.numExtraEmb = h(8);
+    const numDirs = h(3);
+    this.numExtraEmb = h(4);
     this.inDim = 2 * this.window * this.embedDim;
 
-    this.cjkConvLut = new Uint32Array(arrayBuffer, h(9), CJK_LEN);
-    this.extraConv = new Uint32Array(arrayBuffer, h(10), this.numExtraConv * 2);
-    this.cjkEmbLut = new Uint16Array(arrayBuffer, h(11), CJK_LEN);
-    this.extraEmb = new Uint32Array(arrayBuffer, h(12), this.numExtraEmb * 2);
-    this.ambMeta = new Uint16Array(arrayBuffer, h(13), this.numAmb * 2);
-    this.ambDefEmb = new Uint16Array(arrayBuffer, h(14), this.numAmb);
-    this.candChars = new Uint32Array(arrayBuffer, h(15), this.totalSlots);
+    this.cjkEmbLut = new Uint16Array(arrayBuffer, h(5), CJK_LEN);
+    this.extraEmb = new Uint32Array(arrayBuffer, h(6), this.numExtraEmb * 2);
+    this.embedQ = new Int8Array(arrayBuffer, h(7), this.vocabSize * this.embedDim);
+    this.embedS = new Float32Array(arrayBuffer, h(8), this.vocabSize);
 
-    this.embedQ = new Int8Array(arrayBuffer, h(16), this.vocabSize * this.embedDim);
-    this.embedS = new Float32Array(arrayBuffer, h(17), this.vocabSize);
-    this.fc1Q = new Int8Array(arrayBuffer, h(18), this.h1 * this.inDim);
-    this.fc1S = new Float32Array(arrayBuffer, h(19), this.h1);
-    this.fc1B = new Float32Array(arrayBuffer, h(20), this.h1);
-    this.fc2Q = new Int8Array(arrayBuffer, h(21), this.h2 * this.h1);
-    this.fc2S = new Float32Array(arrayBuffer, h(22), this.h2);
-    this.fc2B = new Float32Array(arrayBuffer, h(23), this.h2);
-    this.outQ = new Int8Array(arrayBuffer, h(24), this.totalSlots * this.h2);
-    this.outS = new Float32Array(arrayBuffer, h(25), this.totalSlots);
-    this.outB = new Float32Array(arrayBuffer, h(26), this.totalSlots);
+    this.s2hkHead = parseDirHead(arrayBuffer, dv, 64, this.inDim);
+    this.hk2sHead = numDirs >= 2 ? parseDirHead(arrayBuffer, dv, 160, this.inDim) : null;
 
-    if (hasNgram) {
-      this.ngramBuckets = h(28);
-      this.ngramArity = h(29);
-      this.ngramQ = new Int8Array(arrayBuffer, h(30), this.ngramBuckets * this.ngramArity);
-      this.ngramScale = dv.getFloat32(8 + 31 * 4, true);
-    } else {
-      this.ngramBuckets = 0;
-      this.ngramArity = 0;
-      this.ngramQ = null;
-      this.ngramScale = 0;
-    }
-
+    const maxH1 = Math.max(this.s2hkHead.h1, this.hk2sHead?.h1 ?? 0);
+    const maxH2 = Math.max(this.s2hkHead.h2, this.hk2sHead?.h2 ?? 0);
     this._x = new Float32Array(this.inDim);
-    this._h1 = new Float32Array(this.h1);
-    this._h2 = new Float32Array(this.h2);
+    this._h1 = new Float32Array(maxH1);
+    this._h2 = new Float32Array(maxH2);
   }
 
-  private lookupConv(cp: number): number {
+  private lookupConv(dir: DirHead, cp: number): number {
     if (cp >= CJK_START && cp <= CJK_END) {
-      return this.cjkConvLut[cp - CJK_START];
+      return dir.cjkConvLut[cp - CJK_START];
     }
     let lo = 0;
-    let hi = this.numExtraConv - 1;
+    let hi = dir.numExtraConv - 1;
     while (lo <= hi) {
       const mid = (lo + hi) >> 1;
-      const k = this.extraConv[mid * 2];
-      if (k === cp) return this.extraConv[mid * 2 + 1];
+      const k = dir.extraConv[mid * 2];
+      if (k === cp) return dir.extraConv[mid * 2 + 1];
       if (k < cp) lo = mid + 1;
       else hi = mid - 1;
     }
@@ -215,6 +237,7 @@ export class AoccConverter {
   }
 
   private disambiguate(
+    dir: DirHead,
     tokIds: number[],
     tokPos: number,
     ambIdx: number
@@ -250,43 +273,43 @@ export class AoccConverter {
       slot++;
     }
 
-    for (let r = 0; r < this.h1; r++) {
+    for (let r = 0; r < dir.h1; r++) {
       let sum = 0.0;
       const rowBase = r * inDim;
       for (let j = 0; j < inDim; j++) {
-        sum += x[j] * this.fc1Q[rowBase + j];
+        sum += x[j] * dir.fc1Q[rowBase + j];
       }
-      const acc = sum * this.fc1S[r] + this.fc1B[r];
+      const acc = sum * dir.fc1S[r] + dir.fc1B[r];
       h1[r] = acc > 0 ? acc : 0;
     }
 
-    for (let r = 0; r < this.h2; r++) {
+    for (let r = 0; r < dir.h2; r++) {
       let sum = 0.0;
-      const rowBase = r * this.h1;
-      for (let j = 0; j < this.h1; j++) {
-        sum += h1[j] * this.fc2Q[rowBase + j];
+      const rowBase = r * dir.h1;
+      for (let j = 0; j < dir.h1; j++) {
+        sum += h1[j] * dir.fc2Q[rowBase + j];
       }
-      const acc = sum * this.fc2S[r] + this.fc2B[r];
+      const acc = sum * dir.fc2S[r] + dir.fc2B[r];
       h2[r] = acc > 0 ? acc : 0;
     }
 
-    const candOff = this.ambMeta[ambIdx * 2];
-    const candCnt = this.ambMeta[ambIdx * 2 + 1];
+    const candOff = dir.ambMeta[ambIdx * 2];
+    const candCnt = dir.ambMeta[ambIdx * 2 + 1];
     const scores = new Float32Array(candCnt);
 
     let ngBonus: Float32Array | null = null;
-    if (this.ngramBuckets > 0 && this.ngramQ) {
+    if (dir.ngramBuckets > 0) {
       ngBonus = new Float32Array(candCnt);
-      const hashes = computeNgramHashes(ambIdx, winIds, BigInt(this.ngramBuckets - 1));
-      const na = this.ngramArity;
+      const hashes = computeNgramHashes(ambIdx, winIds, BigInt(dir.ngramBuckets - 1));
+      const na = dir.ngramArity;
       for (let hi = 0; hi < 7; hi++) {
         const base = hashes[hi] * na;
         for (let k = 0; k < candCnt; k++) {
-          ngBonus[k] += this.ngramQ[base + k];
+          ngBonus[k] += dir.ngramQ[base + k];
         }
       }
       for (let k = 0; k < candCnt; k++) {
-        ngBonus[k] *= this.ngramScale;
+        ngBonus[k] *= dir.ngramScale;
       }
     }
 
@@ -295,11 +318,11 @@ export class AoccConverter {
     for (let k = 0; k < candCnt; k++) {
       const sIdx = candOff + k;
       let sum = 0.0;
-      const rowBase = sIdx * this.h2;
-      for (let j = 0; j < this.h2; j++) {
-        sum += h2[j] * this.outQ[rowBase + j];
+      const rowBase = sIdx * dir.h2;
+      for (let j = 0; j < dir.h2; j++) {
+        sum += h2[j] * dir.outQ[rowBase + j];
       }
-      const sc = sum * this.outS[sIdx] + this.outB[sIdx] + (ngBonus ? ngBonus[k] : 0);
+      const sc = sum * dir.outS[sIdx] + dir.outB[sIdx] + (ngBonus ? ngBonus[k] : 0);
       scores[k] = sc;
       if (sc > bestScore) {
         bestScore = sc;
@@ -317,20 +340,24 @@ export class AoccConverter {
     const candidates: CandidateScore[] = [];
     for (let k = 0; k < candCnt; k++) {
       candidates.push({
-        char: String.fromCodePoint(this.candChars[candOff + k]),
+        char: String.fromCodePoint(dir.candChars[candOff + k]),
         prob: probs[k] / expSum,
       });
     }
     candidates.sort((a, b) => b.prob - a.prob);
 
     return {
-      char: String.fromCodePoint(this.candChars[candOff + bestK]),
+      char: String.fromCodePoint(dir.candChars[candOff + bestK]),
       candidates,
     };
   }
 
-  /** Convert string and return detailed per-ambiguous-character candidate probabilities. */
-  convertDetailed(input: string): ConvertResult {
+  convertDetailed(input: string, direction: Direction = "s2hk"): ConvertResult {
+    const dir = direction === "hk2s" ? this.hk2sHead : this.s2hkHead;
+    if (!dir) {
+      throw new Error("This model does not contain an hk2s head");
+    }
+
     const cps = Array.from(input, (ch) => ch.codePointAt(0)!);
     const tokIds: number[] = [];
     const outChars: string[] = [];
@@ -353,16 +380,17 @@ export class AoccConverter {
           i++;
         }
       } else {
-        const v = this.lookupConv(cp);
+        const v = this.lookupConv(dir, cp);
         const tokIdx = tokIds.length;
         const outIdx = outChars.length;
         if ((v & 0x80000000) !== 0) {
           const ambIdx = v & 0x7fffffff;
-          tokIds.push(this.ambDefEmb[ambIdx]);
+          tokIds.push(dir.ambDefEmb[ambIdx]);
           outChars.push(String.fromCodePoint(cp));
           ambPositions.push({ outIdx, tokIdx, ambIdx, src: String.fromCodePoint(cp) });
         } else if (v !== 0) {
-          const tid = this.lookupEmb(v);
+          const embCp = dir.prepass1to1 ? v : cp;
+          const tid = this.lookupEmb(embCp);
           tokIds.push(tid !== UNK_ID ? tid : this.lookupEmb(cp));
           outChars.push(String.fromCodePoint(v));
         } else {
@@ -375,7 +403,7 @@ export class AoccConverter {
 
     const decisions = new Map<number, AmbiguousDecision>();
     for (const pos of ambPositions) {
-      const res = this.disambiguate(tokIds, pos.tokIdx, pos.ambIdx);
+      const res = this.disambiguate(dir, tokIds, pos.tokIdx, pos.ambIdx);
       outChars[pos.outIdx] = res.char;
       decisions.set(pos.outIdx, {
         src: pos.src,
@@ -391,8 +419,15 @@ export class AoccConverter {
     };
   }
 
-  /** Convert Simplified / mixed Chinese string to Hong Kong Traditional Chinese. */
-  convert(input: string): string {
-    return this.convertDetailed(input).text;
+  convert(input: string, direction: Direction = "s2hk"): string {
+    return this.convertDetailed(input, direction).text;
+  }
+
+  s2hk(input: string): string {
+    return this.convert(input, "s2hk");
+  }
+
+  hk2s(input: string): string {
+    return this.convert(input, "hk2s");
   }
 }
