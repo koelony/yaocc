@@ -4,7 +4,7 @@
 
 **Stop turning correct Cantonese into incorrect Traditional Chinese.**
 
-A fast, lightweight, context-aware **bidirectional** Simplified ⇄ Traditional Chinese (Hong Kong / Cantonese) converter written in pure Rust & TypeScript — both `s2hk` and `hk2s` share a single 2.18 MB `mmap` model.
+The **fastest, most accurate** **bidirectional** Simplified ⇄ Traditional Chinese (Hong Kong / Cantonese) converter — pure Rust & TypeScript, zero dependencies, single 2.18 MB `mmap` neural model.
 
 **[Try the Free Online Converter →](https://ming030890.github.io/anotheropencc/)** — 100% client-side, supports `.txt`/`.srt`, no uploads.
 
@@ -22,9 +22,9 @@ I built `anotheropencc` to fix these mistakes without sacrificing speed or requi
 
 ## Why use it?
 
-- **More accurate:** 98.5% ambiguous-character accuracy (88.1% Macro-F1) on colloquial Cantonese, and **94.1% Macro-F1** on minimal pairs — beating OpenCC, `zhconv-rs`, and Fanhuaji (繁化姬).
+- **Most accurate:** 98.5% ambiguous-character accuracy (88.1% Macro-F1) on colloquial Cantonese, and **94.1% Macro-F1** on minimal pairs — beating OpenCC, `zhconv-rs`, and Fanhuaji (繁化姬).
 - **Hong Kong-focused:** Handles everyday Cantonese, names, and mixed Chinese–English text, plus bidirectional `hk2s`.
-- **The fastest & lightest:** **2.98 MB peak RAM** (2.7× less than `zhconv-rs`, 14.6× less than OpenCC), **39.8M chars/s** (`s2hk`) and **155.1M chars/s** (`hk2s` — **4.6× faster than `zhconv-rs`**), and **< 0.1 ms** cold start (**97× faster than `zhconv-rs`**) — all while running a real neural network.
+- **Fastest & lightest:** **2.98 MB peak RAM** (2.7× less than `zhconv-rs`, 14.6× less than OpenCC), **39.8M chars/s** (`s2hk`) and **155.1M chars/s** (`hk2s` — **4.6× faster than `zhconv-rs`**), and **< 0.1 ms** cold start (**97× faster than `zhconv-rs`**) — all while running a real neural network.
 - **Easy to integrate:** Zero external dependencies (0 crates vs 59 for `zhconv-rs`), pure Rust & TypeScript, `mmap`-friendly.
 
 ## Examples
