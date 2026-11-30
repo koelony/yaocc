@@ -16,7 +16,7 @@ I've been seeing too many incorrect Chinese conversions in everyday applications
 
 Traditional Chinese conversion isn't just character replacement. The correct character depends on context, especially in colloquial Hong Kong Cantonese.
 
-For example, OpenCC can turn perfectly natural `游唔游水` into `遊唔游水`, or `冲唔冲凉` into `衝唔沖涼`.
+For example, OpenCC can turn perfectly natural `冲唔冲凉` into `衝唔沖涼`, or `干唔干净` into `幹唔乾淨`.
 
 I built `anotheropencc` to fix these mistakes without sacrificing speed or requiring a heavyweight language model.
 
@@ -31,9 +31,9 @@ I built `anotheropencc` to fix these mistakes without sacrificing speed or requi
 
 | Input | OpenCC `s2hk` | `anotheropencc` |
 |---|---|---|
-| `游唔游水` | `遊唔游水` ❌ | **`游唔游水`** ✅ |
 | `冲唔冲凉` | `衝唔沖涼` ❌ | **`沖唔沖涼`** ✅ |
 | `干唔干净` | `幹唔乾淨` ❌ | **`乾唔乾淨`** ✅ |
+| `系唔系呀` | `系唔系呀` ❌ | **`係唔係呀`** ✅ |
 | `佢系咪已经 send 咗 email` | `佢系咪已經 send 咗 email` ❌ | **`佢係咪已經 send 咗 email`** ✅ |
 | `我做晒功课喇` | `我做曬功課喇` ❌ | **`我做晒功課喇`** ✅ |
 | `余文乐系香港演员` | `余文樂系香港演員` ❌ | **`余文樂係香港演員`** ✅ |
@@ -61,7 +61,7 @@ I built `anotheropencc` to fix these mistakes without sacrificing speed or requi
 
 ```bash
 cd rust && RUSTFLAGS="-C target-cpu=native" cargo build --release
-printf "游唔游水\n佢系咪已经 send 咗 email\n" | ./target/release/anotheropencc ../models/s2hk.aocc
+printf "冲唔冲凉\n佢系咪已经 send 咗 email\n" | ./target/release/anotheropencc ../models/s2hk.aocc
 ```
 
 ```rust
@@ -69,7 +69,17 @@ use anotheropencc::{Converter, MmapFile};
 
 let mmap = MmapFile::open("models/s2hk.aocc")?;
 let conv = Converter::from_bytes(mmap.as_bytes())?;
-assert_eq!(conv.convert("游唔游水"), "游唔游水");
+assert_eq!(conv.convert("冲唔冲凉"), "沖唔沖涼");
+```
+
+**TypeScript / JavaScript** (Node.js, Bun, Deno, or Browser — zero dependencies, see [`ts/`](ts/)):
+
+```ts
+import fs from "node:fs";
+import { AoccConverter } from "./ts/src/index.ts";
+
+const conv = AoccConverter.fromBytes(fs.readFileSync("models/s2hk.aocc"));
+console.log(conv.convert("冲唔冲凉")); // 沖唔沖涼
 ```
 
 ## How it works

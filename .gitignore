@@ -1,5 +1,7 @@
 # Build artifacts
 rust/target/
+ts/node_modules/
+ts/dist/
 **/__pycache__/
 *.pyc
 .DS_Store

@@ -1,0 +1,41 @@
+{
+  "name": "anotheropencc",
+  "version": "0.1.0",
+  "description": "Zero-dependency, context-aware Simplified to Hong Kong Traditional Chinese (Cantonese) converter in TypeScript",
+  "type": "module",
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    }
+  },
+  "files": [
+    "dist",
+    "src"
+  ],
+  "scripts": {
+    "build": "tsc",
+    "test": "node --test test.mjs"
+  },
+  "keywords": [
+    "opencc",
+    "chinese",
+    "cantonese",
+    "traditional",
+    "simplified",
+    "zh-hk",
+    "s2hk",
+    "nlp"
+  ],
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/ming030890/anotheropencc.git",
+    "directory": "ts"
+  },
+  "devDependencies": {
+    "typescript": "^5.7.0"
+  }
+}

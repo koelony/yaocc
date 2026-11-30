@@ -16,7 +16,7 @@
 
 簡繁轉換唔只係逐字替換——揀邊隻字要睇上下文，尤其係日常香港廣東話。
 
-例如 OpenCC 會將好自然嘅 `游唔游水` 轉成 `遊唔游水`，或者將 `冲唔冲凉` 轉成 `衝唔沖涼`。
+例如 OpenCC 會將好自然嘅 `冲唔冲凉` 轉成 `衝唔沖涼`，或者將 `干唔干净` 轉成 `幹唔乾淨`。
 
 我寫 `anotheropencc` 就係為咗解決呢啲錯字，同時保持極快速度，唔使搬個大型語言模型出嚟。
 
@@ -31,9 +31,9 @@
 
 | 輸入 | OpenCC `s2hk` | `anotheropencc` |
 |---|---|---|
-| `游唔游水` | `遊唔游水` ❌ | **`游唔游水`** ✅ |
 | `冲唔冲凉` | `衝唔沖涼` ❌ | **`沖唔沖涼`** ✅ |
 | `干唔干净` | `幹唔乾淨` ❌ | **`乾唔乾淨`** ✅ |
+| `系唔系呀` | `系唔系呀` ❌ | **`係唔係呀`** ✅ |
 | `佢系咪已经 send 咗 email` | `佢系咪已經 send 咗 email` ❌ | **`佢係咪已經 send 咗 email`** ✅ |
 | `我做晒功课喇` | `我做曬功課喇` ❌ | **`我做晒功課喇`** ✅ |
 | `余文乐系香港演员` | `余文樂系香港演員` ❌ | **`余文樂係香港演員`** ✅ |
@@ -61,7 +61,7 @@
 
 ```bash
 cd rust && RUSTFLAGS="-C target-cpu=native" cargo build --release
-printf "游唔游水\n佢系咪已经 send 咗 email\n" | ./target/release/anotheropencc ../models/s2hk.aocc
+printf "冲唔冲凉\n佢系咪已经 send 咗 email\n" | ./target/release/anotheropencc ../models/s2hk.aocc
 ```
 
 ```rust
@@ -69,7 +69,17 @@ use anotheropencc::{Converter, MmapFile};
 
 let mmap = MmapFile::open("models/s2hk.aocc")?;
 let conv = Converter::from_bytes(mmap.as_bytes())?;
-assert_eq!(conv.convert("游唔游水"), "游唔游水");
+assert_eq!(conv.convert("冲唔冲凉"), "沖唔沖涼");
+```
+
+**TypeScript / JavaScript**（支援 Node.js、Bun、Deno 同瀏覽器，零依賴，見 [`ts/`](ts/)）：
+
+```ts
+import fs from "node:fs";
+import { AoccConverter } from "./ts/src/index.ts";
+
+const conv = AoccConverter.fromBytes(fs.readFileSync("models/s2hk.aocc"));
+console.log(conv.convert("冲唔冲凉")); // 沖唔沖涼
 ```
 
 ## 原理
