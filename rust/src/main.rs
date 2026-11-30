@@ -1,0 +1,101 @@
+use anotheropencc::{Converter, MmapFile, Scratch};
+use std::env;
+use std::fs;
+use std::io::{self, BufRead, Write};
+use std::time::Instant;
+
+#[repr(C)]
+struct Rusage {
+    ru_utime: [i64; 2],
+    ru_stime: [i64; 2],
+    ru_maxrss: i64,
+    _pad: [i64; 13],
+}
+
+extern "C" {
+    fn getrusage(who: i32, usage: *mut Rusage) -> i32;
+}
+
+fn peak_rss_kb() -> f64 {
+    let mut ru = Rusage {
+        ru_utime: [0; 2],
+        ru_stime: [0; 2],
+        ru_maxrss: 0,
+        _pad: [0; 13],
+    };
+    unsafe {
+        getrusage(0, &mut ru);
+    }
+    // macOS reports ru_maxrss in bytes; Linux in KB
+    #[cfg(target_os = "macos")]
+    {
+        ru.ru_maxrss as f64 / 1024.0
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        ru.ru_maxrss as f64
+    }
+}
+
+fn main() {
+    let args: Vec<String> = env::args().collect();
+    if args.len() < 2 {
+        eprintln!("Usage:");
+        eprintln!("  {} <model.aocc>                (convert stdin -> stdout)", args[0]);
+        eprintln!("  {} <model.aocc> --bench <txt>  (benchmark throughput & peak RSS)", args[0]);
+        std::process::exit(1);
+    }
+
+    let t_load = Instant::now();
+    let mmap = MmapFile::open(&args[1]).expect("failed to mmap model");
+    let conv = Converter::from_bytes(mmap.as_bytes()).expect("failed to parse model");
+    let load_us = t_load.elapsed().as_micros();
+
+    if args.len() >= 4 && args[2] == "--bench" {
+        let text = fs::read_to_string(&args[3]).expect("failed to read bench file");
+        let lines: Vec<&str> = text.lines().collect();
+        let total_chars: usize = lines.iter().map(|l| l.chars().count()).sum();
+
+        let mut scratch = Scratch::default();
+        let mut out_buf = String::with_capacity(256);
+
+        // Warmup
+        for l in lines.iter().take(50) {
+            conv.convert_into(l, &mut scratch, &mut out_buf);
+        }
+
+        let rounds = 10;
+        let t0 = Instant::now();
+        let mut out_len = 0usize;
+        for _ in 0..rounds {
+            for l in &lines {
+                conv.convert_into(l, &mut scratch, &mut out_buf);
+                out_len += out_buf.len();
+            }
+        }
+        let elapsed = t0.elapsed().as_secs_f64();
+        let cps = (total_chars * rounds) as f64 / elapsed;
+        let us_per_sent = (elapsed * 1e6) / (lines.len() * rounds) as f64;
+        println!(
+            "anotheropencc (Rust mmap INT8) | load={}us | {} sents ({} chars) x{} | {:.0} chars/sec | {:.1} us/sent | peak_RSS={:.2} MB | checksum={}",
+            load_us,
+            lines.len(),
+            total_chars,
+            rounds,
+            cps,
+            us_per_sent,
+            peak_rss_kb() / 1024.0,
+            out_len
+        );
+        return;
+    }
+
+    // Stream stdin -> stdout
+    let stdin = io::stdin();
+    let stdout = io::stdout();
+    let mut out = io::BufWriter::new(stdout.lock());
+    for line in stdin.lock().lines() {
+        let l = line.unwrap();
+        writeln!(out, "{}", conv.convert(&l)).unwrap();
+    }
+}

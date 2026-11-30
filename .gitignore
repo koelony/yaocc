@@ -1,0 +1,23 @@
+# Build artifacts
+rust/target/
+**/__pycache__/
+*.pyc
+.DS_Store
+
+# Training data & PyTorch checkpoints
+data/
+checkpoints/
+*.pt
+*.npz
+
+# Temporary / intermediate eval & table files
+eval/bench_raptor.txt
+eval/wiki_yue_test.jsonl
+eval/raptor_yue_test.jsonl
+eval/cv21_yue_test.jsonl
+eval/full_coverage_s2hk_test.jsonl
+eval/minimal_pairs_s2hk.jsonl
+tables/s2hk_tables.json
+tables/s2hk_clean_tables.json
+tables/s2hk_v3_tables.json
+tables/s2tw_tables.json
