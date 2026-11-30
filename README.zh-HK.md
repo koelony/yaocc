@@ -24,7 +24,7 @@
 
 - **更準確：** 廣東話口語評測集多義字準確率 98.5%（Macro-F1 88.1%），最小對照集 **Macro-F1 達 94.1%**——大幅領先 OpenCC、`zhconv-rs` 同 繁化姬（Fanhuaji）。
 - **專注香港用法：** 處理日常廣東話、人名同中英夾雜文本，並支援雙向 `hk2s`。
-- **極細極快：** **峰值記憶體僅 3.05 MB**（比 `zhconv-rs` 少 2.7 倍、比 OpenCC 少 14 倍）、`s2hk` **25M 字/秒**、`hk2s` **73M 字/秒**（比 `zhconv-rs` 快 2.2 倍）、冷啟動 **0.08 ms**（比 `zhconv-rs` 快 105 倍）。
+- **最快最輕：** **峰值記憶體僅 2.98 MB**（比 `zhconv-rs` 少 2.7 倍、比 OpenCC 少 14.6 倍）、`s2hk` **39.8M 字/秒**、`hk2s` **155.1M 字/秒**（比 `zhconv-rs` 快 4.6 倍）、冷啟動 **< 0.1 ms**（比 `zhconv-rs` 快 97 倍）——而且係真正嘅神經網絡推論。
 - **易於整合：** 零外部依賴（0 個 crate vs `zhconv-rs` 59 個）、純 Rust & TypeScript、支援 `mmap`。
 
 ## 例子
@@ -56,8 +56,8 @@
 | OpenCC 1.4.2 (C++) | 43.6 MB | 0.71M 字/秒 | ~40 ms | C++ / marisa |
 | `zhconv` (Python) | 43.0 MB | 3.58M 字/秒 | ~15 ms | Python |
 | `zhconv-rs` (Rust) | 8.11 MB | 33.4M 字/秒 | 8.76 ms | 59 crates |
-| **`anotheropencc` (`s2hk`)** | **3.05 MB** | **25.0M 字/秒** | **0.08 ms** | **0 crates** |
-| **`anotheropencc` (`hk2s`)** | **2.09 MB** | **73.3M 字/秒** | **0.05 ms** | **0 crates** |
+| **`anotheropencc` (`s2hk`)** | **2.98 MB** | **39.8M 字/秒** | **0.09 ms** | **0 crates** |
+| **`anotheropencc` (`hk2s`)** | **2.09 MB** | **155.1M 字/秒** | **0.05 ms** | **0 crates** |
 
 ## 快速開始
 

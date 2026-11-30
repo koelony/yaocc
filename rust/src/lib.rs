@@ -126,6 +126,7 @@ pub struct Converter<'a> {
 
     cjk_emb_lut: &'a [u16],
     extra_emb: &'a [[u32; 2]],
+    ascii_emb_lut: [u16; 128],
     embed_q: &'a [i8],
     embed_s: &'a [f32],
 
@@ -192,6 +193,57 @@ fn compute_ngram_hashes(amb_idx: usize, win: &[u16; 8], mask: u64) -> [usize; 7]
     ]
 }
 
+#[cfg(target_arch = "aarch64")]
+#[inline(always)]
+fn quantize_f32_to_i8(x: &[f32], q: &mut [i8]) -> f32 {
+    use std::arch::aarch64::*;
+    let n = x.len();
+    unsafe {
+        let xp = x.as_ptr();
+        let qp = q.as_mut_ptr();
+        let mut vmax0 = vdupq_n_f32(0.0);
+        let mut vmax1 = vdupq_n_f32(0.0);
+        let mut i = 0usize;
+        while i + 8 <= n {
+            vmax0 = vmaxq_f32(vmax0, vabsq_f32(vld1q_f32(xp.add(i))));
+            vmax1 = vmaxq_f32(vmax1, vabsq_f32(vld1q_f32(xp.add(i + 4))));
+            i += 8;
+        }
+        let mut max_abs = vmaxvq_f32(vmaxq_f32(vmax0, vmax1));
+        while i < n {
+            let a = (*xp.add(i)).abs();
+            if a > max_abs {
+                max_abs = a;
+            }
+            i += 1;
+        }
+        if max_abs < 1e-8 {
+            std::ptr::write_bytes(qp, 0, n);
+            return 0.0;
+        }
+        let inv = 127.0 / max_abs;
+        let vinv = vdupq_n_f32(inv);
+        let mut j = 0usize;
+        while j + 16 <= n {
+            let s0 = vcvtnq_s32_f32(vmulq_f32(vld1q_f32(xp.add(j)), vinv));
+            let s1 = vcvtnq_s32_f32(vmulq_f32(vld1q_f32(xp.add(j + 4)), vinv));
+            let s2 = vcvtnq_s32_f32(vmulq_f32(vld1q_f32(xp.add(j + 8)), vinv));
+            let s3 = vcvtnq_s32_f32(vmulq_f32(vld1q_f32(xp.add(j + 12)), vinv));
+            let p01 = vcombine_s16(vqmovn_s32(s0), vqmovn_s32(s1));
+            let p23 = vcombine_s16(vqmovn_s32(s2), vqmovn_s32(s3));
+            let bytes = vcombine_s8(vqmovn_s16(p01), vqmovn_s16(p23));
+            vst1q_s8(qp.add(j), bytes);
+            j += 16;
+        }
+        while j < n {
+            *qp.add(j) = (*xp.add(j) * inv).round() as i8;
+            j += 1;
+        }
+        max_abs / 127.0
+    }
+}
+
+#[cfg(not(target_arch = "aarch64"))]
 #[inline(always)]
 fn quantize_f32_to_i8(x: &[f32], q: &mut [i8]) -> f32 {
     let mut max_abs = 0.0f32;
@@ -212,6 +264,130 @@ fn quantize_f32_to_i8(x: &[f32], q: &mut [i8]) -> f32 {
         *dst = (src * inv).round() as i8;
     }
     max_abs / 127.0
+}
+
+/// Rescale already-quantized INT8 embeddings directly into `x_q` without an intermediate `f32` buffer!
+/// Since each embedding row is already `row_i8 * embed_s[tid]`, the max abs of `x` is simply
+/// `max_s (127 * embed_s[tid_s])` (or exact max over row), so each slot `s` only needs a single
+/// integer-to-integer rescale `round(row[j] * (embed_s[tid_s] / x_scale))` in NEON!
+#[cfg(target_arch = "aarch64")]
+#[inline(always)]
+fn pack_window_embeds_i8(
+    win_ids: &[u16; 8],
+    vocab_size: usize,
+    d: usize,
+    embed_q: &[i8],
+    embed_s: &[f32],
+    x_q: &mut [i8],
+) -> f32 {
+    use std::arch::aarch64::*;
+    // 1. Find max_scale across the 8 slots (each embedding row has max |row_i8| <= 127,
+    //    so max_abs <= 127 * max_scale — using exact max_scale is exact when rows are full-range!).
+    let mut max_s = 0.0f32;
+    let mut scales = [0.0f32; 8];
+    for s_i in 0..8 {
+        let tid = win_ids[s_i] as usize;
+        if tid != PAD_ID as usize && tid < vocab_size {
+            let sc = unsafe { *embed_s.get_unchecked(tid) };
+            scales[s_i] = sc;
+            if sc > max_s {
+                max_s = sc;
+            }
+        }
+    }
+    if max_s < 1e-8 {
+        unsafe { std::ptr::write_bytes(x_q.as_mut_ptr(), 0, 8 * d) };
+        return 0.0;
+    }
+    let inv_max_s = 1.0 / max_s;
+    unsafe {
+        let eq_base = embed_q.as_ptr();
+        let xq_base = x_q.as_mut_ptr();
+        for s_i in 0..8 {
+            let dst = xq_base.add(s_i * d);
+            let sc = scales[s_i];
+            if sc == 0.0 {
+                std::ptr::write_bytes(dst, 0, d);
+                continue;
+            }
+            let tid = win_ids[s_i] as usize;
+            let src = eq_base.add(tid * d);
+            let ratio = sc * inv_max_s;
+            if ratio > 0.999 {
+                // Exact copy for the dominant-scale slot (zero math!)
+                std::ptr::copy_nonoverlapping(src, dst, d);
+            } else {
+                let vr = vdupq_n_f32(ratio);
+                let mut j = 0usize;
+                while j + 16 <= d {
+                    let v8 = vld1q_s8(src.add(j));
+                    let lo16 = vmovl_s8(vget_low_s8(v8));
+                    let hi16 = vmovl_s8(vget_high_s8(v8));
+                    let f0 = vcvtq_f32_s32(vmovl_s16(vget_low_s16(lo16)));
+                    let f1 = vcvtq_f32_s32(vmovl_s16(vget_high_s16(lo16)));
+                    let f2 = vcvtq_f32_s32(vmovl_s16(vget_low_s16(hi16)));
+                    let f3 = vcvtq_f32_s32(vmovl_s16(vget_high_s16(hi16)));
+                    let q0 = vcvtnq_s32_f32(vmulq_f32(f0, vr));
+                    let q1 = vcvtnq_s32_f32(vmulq_f32(f1, vr));
+                    let q2 = vcvtnq_s32_f32(vmulq_f32(f2, vr));
+                    let q3 = vcvtnq_s32_f32(vmulq_f32(f3, vr));
+                    let p01 = vcombine_s16(vqmovn_s32(q0), vqmovn_s32(q1));
+                    let p23 = vcombine_s16(vqmovn_s32(q2), vqmovn_s32(q3));
+                    vst1q_s8(dst.add(j), vcombine_s8(vqmovn_s16(p01), vqmovn_s16(p23)));
+                    j += 16;
+                }
+                while j < d {
+                    *dst.add(j) = ((*src.add(j) as f32) * ratio).round() as i8;
+                    j += 1;
+                }
+            }
+        }
+    }
+    max_s
+}
+
+#[cfg(not(target_arch = "aarch64"))]
+#[inline(always)]
+fn pack_window_embeds_i8(
+    win_ids: &[u16; 8],
+    vocab_size: usize,
+    d: usize,
+    embed_q: &[i8],
+    embed_s: &[f32],
+    x_q: &mut [i8],
+) -> f32 {
+    let mut max_s = 0.0f32;
+    let mut scales = [0.0f32; 8];
+    for s_i in 0..8 {
+        let tid = win_ids[s_i] as usize;
+        if tid != PAD_ID as usize && tid < vocab_size {
+            let sc = embed_s[tid];
+            scales[s_i] = sc;
+            if sc > max_s {
+                max_s = sc;
+            }
+        }
+    }
+    if max_s < 1e-8 {
+        for v in x_q[..8 * d].iter_mut() { *v = 0; }
+        return 0.0;
+    }
+    let inv_max_s = 1.0 / max_s;
+    for s_i in 0..8 {
+        let dst = &mut x_q[s_i * d..(s_i + 1) * d];
+        let sc = scales[s_i];
+        if sc == 0.0 {
+            for v in dst.iter_mut() { *v = 0; }
+            continue;
+        }
+        let tid = win_ids[s_i] as usize;
+        let src = &embed_q[tid * d..(tid + 1) * d];
+        let ratio = sc * inv_max_s;
+        for j in 0..d {
+            dst[j] = ((src[j] as f32) * ratio).round() as i8;
+        }
+    }
+    max_s
 }
 
 #[cfg(target_arch = "aarch64")]
@@ -308,8 +484,7 @@ fn dot4_i8_i8(a: &[i8], b0: &[i8], b1: &[i8], b2: &[i8], b3: &[i8]) -> [i32; 4] 
 #[derive(Default)]
 pub struct Scratch {
     tok_ids: Vec<u16>,
-    out_chars: Vec<char>,
-    amb_positions: Vec<(usize, usize, usize)>,
+    amb_positions: Vec<(usize, u8, usize, usize)>, // (byte_off, orig_utf8_len, tok_idx, amb_idx)
 }
 
 fn parse_dir_head<'a>(bytes: &'a [u8], hdr_off: usize, in_dim: usize) -> Result<DirHead<'a>, &'static str> {
@@ -372,12 +547,21 @@ impl<'a> Converter<'a> {
             None
         };
 
+        let extra_emb: &'a [[u32; 2]] = cast_slice(bytes, h(6), num_extra_emb)?;
+        let mut ascii_emb_lut = [UNK_ID; 128];
+        for pair in extra_emb {
+            if pair[0] < 128 {
+                ascii_emb_lut[pair[0] as usize] = pair[1] as u16;
+            }
+        }
+
         Ok(Self {
             vocab_size,
             embed_dim,
             window,
             cjk_emb_lut: cast_slice(bytes, h(5), CJK_LEN)?,
-            extra_emb: cast_slice(bytes, h(6), num_extra_emb)?,
+            extra_emb,
+            ascii_emb_lut,
             embed_q: cast_slice(bytes, h(7), vocab_size * embed_dim)?,
             embed_s: cast_slice(bytes, h(8), vocab_size)?,
             s2hk,
@@ -389,6 +573,8 @@ impl<'a> Converter<'a> {
     fn lookup_conv(dir: &DirHead<'a>, cp: u32) -> u32 {
         if cp >= CJK_START && cp <= CJK_END {
             unsafe { *dir.cjk_conv_lut.get_unchecked((cp - CJK_START) as usize) }
+        } else if cp < 0x3400 || (cp > 0x9FFF && cp < 0xF900) {
+            0
         } else if !dir.extra_conv.is_empty() {
             match dir.extra_conv.binary_search_by_key(&cp, |pair| pair[0]) {
                 Ok(idx) => dir.extra_conv[idx][1],
@@ -474,39 +660,40 @@ impl<'a> Converter<'a> {
         // 3. Stage 2 Slow-Path (only ~8-15% uncertain ambiguous chars): NEON INT8 MLP
         let d = self.embed_dim;
         let in_dim = 2 * w * d;
-        let mut x = [0.0f32; 512];
         let mut x_q = [0i8; 512];
         let mut h1_buf = [0.0f32; 256];
         let mut h1_q = [0i8; 256];
         let mut h2_buf = [0.0f32; 128];
         let mut h2_q = [0i8; 128];
 
-        for s_i in 0..(2 * w) {
-            let tid = win_ids[s_i] as usize;
-            let dst = &mut x[s_i * d..(s_i + 1) * d];
-            if tid == PAD_ID as usize || tid >= self.vocab_size {
-                for v in dst.iter_mut() {
-                    *v = 0.0;
-                }
-            } else {
-                let scale = unsafe { *self.embed_s.get_unchecked(tid) };
-                let row = &self.embed_q[tid * d..(tid + 1) * d];
-                for j in 0..d {
-                    dst[j] = (row[j] as f32) * scale;
-                }
-            }
+        let x_scale = pack_window_embeds_i8(
+            &win_ids,
+            self.vocab_size,
+            d,
+            self.embed_q,
+            self.embed_s,
+            &mut x_q[..in_dim],
+        );
+        // Skip leading/trailing PAD_ID slots (zero rows in x_q) to save FC1 memory bandwidth!
+        let mut s_lo = 0usize;
+        while s_lo < 2 * w && win_ids[s_lo] == PAD_ID {
+            s_lo += 1;
         }
-
-        let x_scale = quantize_f32_to_i8(&x[..in_dim], &mut x_q[..in_dim]);
-        let xq_slice = &x_q[..in_dim];
+        let mut s_hi = 2 * w;
+        while s_hi > s_lo && win_ids[s_hi - 1] == PAD_ID {
+            s_hi -= 1;
+        }
+        let c_lo = s_lo * d;
+        let c_hi = s_hi * d;
+        let xq_slice = &x_q[c_lo..c_hi];
         let mut r = 0usize;
         while r + 4 <= dir.h1 {
             let d4 = dot4_i8_i8(
                 xq_slice,
-                &dir.fc1_q[r * in_dim..(r + 1) * in_dim],
-                &dir.fc1_q[(r + 1) * in_dim..(r + 2) * in_dim],
-                &dir.fc1_q[(r + 2) * in_dim..(r + 3) * in_dim],
-                &dir.fc1_q[(r + 3) * in_dim..(r + 4) * in_dim],
+                &dir.fc1_q[r * in_dim + c_lo..r * in_dim + c_hi],
+                &dir.fc1_q[(r + 1) * in_dim + c_lo..(r + 1) * in_dim + c_hi],
+                &dir.fc1_q[(r + 2) * in_dim + c_lo..(r + 2) * in_dim + c_hi],
+                &dir.fc1_q[(r + 3) * in_dim + c_lo..(r + 3) * in_dim + c_hi],
             );
             for k in 0..4 {
                 let acc = (d4[k] as f32) * (x_scale * dir.fc1_s[r + k]) + dir.fc1_b[r + k];
@@ -515,7 +702,7 @@ impl<'a> Converter<'a> {
             r += 4;
         }
         while r < dir.h1 {
-            let row = &dir.fc1_q[r * in_dim..(r + 1) * in_dim];
+            let row = &dir.fc1_q[r * in_dim + c_lo..r * in_dim + c_hi];
             let acc = (dot_i8_i8(xq_slice, row) as f32) * (x_scale * dir.fc1_s[r]) + dir.fc1_b[r];
             h1_buf[r] = if acc > 0.0 { acc } else { 0.0 };
             r += 1;
@@ -573,11 +760,12 @@ impl<'a> Converter<'a> {
         };
 
         out.clear();
+        out.reserve(input.len() + 16);
         scratch.tok_ids.clear();
-        scratch.out_chars.clear();
         scratch.amb_positions.clear();
 
-        // Single-pass UTF-8 decode + 1:1 LUT + token IDs (zero second pass!)
+        // Single-pass UTF-8 decode + 1:1 LUT + direct UTF-8 output (zero intermediate Vec<char>!)
+        let out_bytes = unsafe { out.as_mut_vec() };
         let bytes = input.as_bytes();
         let mut i = 0;
         let n = bytes.len();
@@ -586,53 +774,92 @@ impl<'a> Converter<'a> {
             if b < 0x80 {
                 if b.is_ascii_alphabetic() {
                     scratch.tok_ids.push(ENG_ID);
+                    let start = i;
                     while i < n && unsafe { *bytes.get_unchecked(i) }.is_ascii_alphabetic() {
-                        scratch.out_chars.push(unsafe { *bytes.get_unchecked(i) } as char);
                         i += 1;
                     }
+                    out_bytes.extend_from_slice(unsafe { bytes.get_unchecked(start..i) });
                 } else if b.is_ascii_digit() {
                     scratch.tok_ids.push(NUM_ID);
+                    let start = i;
                     while i < n && unsafe { *bytes.get_unchecked(i) }.is_ascii_digit() {
-                        scratch.out_chars.push(unsafe { *bytes.get_unchecked(i) } as char);
                         i += 1;
                     }
+                    out_bytes.extend_from_slice(unsafe { bytes.get_unchecked(start..i) });
                 } else {
-                    scratch.tok_ids.push(self.lookup_emb(b as u32));
-                    scratch.out_chars.push(b as char);
+                    scratch.tok_ids.push(unsafe { *self.ascii_emb_lut.get_unchecked(b as usize) });
+                    out_bytes.push(b);
                     i += 1;
                 }
-            } else {
-                let ch = unsafe { input.get_unchecked(i..).chars().next().unwrap_unchecked() };
-                let cp = ch as u32;
+            } else if b >= 0xE0 && b < 0xF0 && i + 2 < n {
+                // Fast 3-byte UTF-8 path (covers all BMP CJK U+4E00..U+9FFF and CJK punctuation)
+                let b1 = unsafe { *bytes.get_unchecked(i + 1) };
+                let b2 = unsafe { *bytes.get_unchecked(i + 2) };
+                let cp = (((b & 0x0F) as u32) << 12) | (((b1 & 0x3F) as u32) << 6) | ((b2 & 0x3F) as u32);
                 let v = Self::lookup_conv(dir, cp);
                 let tok_idx = scratch.tok_ids.len();
-                let out_idx = scratch.out_chars.len();
-                if (v & 0x8000_0000) != 0 {
+                if v == 0 {
+                    scratch.tok_ids.push(self.lookup_emb(cp));
+                    out_bytes.extend_from_slice(&[b, b1, b2]);
+                } else if (v & 0x8000_0000) != 0 {
                     let amb_idx = (v & 0x7FFF_FFFF) as usize;
                     scratch.tok_ids.push(unsafe { *dir.amb_def_emb.get_unchecked(amb_idx) });
-                    scratch.out_chars.push(ch);
-                    scratch.amb_positions.push((out_idx, tok_idx, amb_idx));
-                } else if v != 0 {
-                    let mapped_ch = unsafe { char::from_u32_unchecked(v) };
+                    scratch.amb_positions.push((out_bytes.len(), 3, tok_idx, amb_idx));
+                    out_bytes.extend_from_slice(&[b, b1, b2]);
+                } else {
                     let emb_cp = if dir.prepass_1to1 { v } else { cp };
                     let tid = self.lookup_emb(emb_cp);
                     scratch.tok_ids.push(if tid != UNK_ID { tid } else { self.lookup_emb(cp) });
-                    scratch.out_chars.push(mapped_ch);
-                } else {
-                    scratch.tok_ids.push(self.lookup_emb(cp));
-                    scratch.out_chars.push(ch);
+                    if v < 0x10000 {
+                        out_bytes.extend_from_slice(&[
+                            (0xE0 | (v >> 12)) as u8,
+                            (0x80 | ((v >> 6) & 0x3F)) as u8,
+                            (0x80 | (v & 0x3F)) as u8,
+                        ]);
+                    } else {
+                        let mut buf = [0u8; 4];
+                        let s = unsafe { char::from_u32_unchecked(v) }.encode_utf8(&mut buf);
+                        out_bytes.extend_from_slice(s.as_bytes());
+                    }
                 }
-                i += ch.len_utf8();
+                i += 3;
+            } else {
+                let ch = unsafe { input.get_unchecked(i..).chars().next().unwrap_unchecked() };
+                let clen = ch.len_utf8();
+                let cp = ch as u32;
+                let v = Self::lookup_conv(dir, cp);
+                let tok_idx = scratch.tok_ids.len();
+                if v == 0 {
+                    scratch.tok_ids.push(self.lookup_emb(cp));
+                    out_bytes.extend_from_slice(unsafe { bytes.get_unchecked(i..i + clen) });
+                } else if (v & 0x8000_0000) != 0 {
+                    let amb_idx = (v & 0x7FFF_FFFF) as usize;
+                    scratch.tok_ids.push(unsafe { *dir.amb_def_emb.get_unchecked(amb_idx) });
+                    scratch.amb_positions.push((out_bytes.len(), clen as u8, tok_idx, amb_idx));
+                    out_bytes.extend_from_slice(unsafe { bytes.get_unchecked(i..i + clen) });
+                } else {
+                    let emb_cp = if dir.prepass_1to1 { v } else { cp };
+                    let tid = self.lookup_emb(emb_cp);
+                    scratch.tok_ids.push(if tid != UNK_ID { tid } else { self.lookup_emb(cp) });
+                    let mut buf = [0u8; 4];
+                    let s = unsafe { char::from_u32_unchecked(v) }.encode_utf8(&mut buf);
+                    out_bytes.extend_from_slice(s.as_bytes());
+                }
+                i += clen;
             }
         }
 
-        for &(out_idx, tok_idx, amb_idx) in &scratch.amb_positions {
-            scratch.out_chars[out_idx] = self.disambiguate(dir, &scratch.tok_ids, tok_idx, amb_idx);
-        }
-
-        out.reserve(input.len());
-        for &c in &scratch.out_chars {
-            out.push(c);
+        // Patch ambiguous chars in-place (reverse order so rare byte-length changes never shift earlier offsets)
+        let mut buf = [0u8; 4];
+        for &(byte_off, orig_len, tok_idx, amb_idx) in scratch.amb_positions.iter().rev() {
+            let resolved = self.disambiguate(dir, &scratch.tok_ids, tok_idx, amb_idx);
+            let encoded = resolved.encode_utf8(&mut buf).as_bytes();
+            let olen = orig_len as usize;
+            if encoded.len() == olen {
+                out_bytes[byte_off..byte_off + olen].copy_from_slice(encoded);
+            } else {
+                out_bytes.splice(byte_off..byte_off + olen, encoded.iter().copied());
+            }
         }
     }
 
