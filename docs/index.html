@@ -98,6 +98,11 @@
       color: var(--muted);
     }
 
+    .header-right {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+    }
     .status {
       display: inline-flex;
       align-items: center;
@@ -337,53 +342,56 @@
     <header>
       <div class="title-group">
         <h1>anotheropencc</h1>
-        <span class="subtitle">Simplified → Hong Kong Traditional Chinese</span>
+        <span class="subtitle" id="subtitle">簡體 → 香港繁體中文</span>
       </div>
-      <div class="status" id="status">
-        <span class="dot" id="dot"></span>
-        <span id="statusText">Loading…</span>
+      <div class="header-right">
+        <div class="status" id="status">
+          <span class="dot" id="dot"></span>
+          <span id="statusText">載入中…</span>
+        </div>
+        <button class="ghost" id="langBtn" title="Switch UI language">EN</button>
       </div>
     </header>
 
     <main class="card" id="card">
       <section class="pane">
         <div class="pane-bar">
-          <span class="pane-label">Simplified / Mixed Chinese</span>
+          <span class="pane-label" id="inLabel">簡體／混合中文</span>
           <div class="actions">
-            <button class="ghost" id="sampleBtn" title="Insert sample text">Sample</button>
-            <label class="file-btn" title="Open a .txt or .srt file">
-              Open file
+            <button class="ghost" id="sampleBtn">範例</button>
+            <label class="file-btn" id="fileBtnLabel">
+              <span id="fileBtnText">開啟檔案</span>
               <input type="file" id="fileInput" accept=".txt,.srt,.vtt,.md,.csv,.tsv" />
             </label>
-            <button class="ghost" id="pasteBtn">Paste</button>
-            <button class="ghost" id="clearBtn" disabled>Clear</button>
+            <button class="ghost" id="pasteBtn">貼上</button>
+            <button class="ghost" id="clearBtn" disabled>清除</button>
           </div>
         </div>
         <textarea
           id="inputBox"
           autofocus
           spellcheck="false"
-          placeholder="Type, paste, or drop a .txt / .srt file here…"
+          placeholder="輸入、貼上或拖放 .txt／.srt 檔案…"
         ></textarea>
         <div class="pane-foot">
-          <span id="inCount">0 chars</span>
-          <span>Runs locally in your browser</span>
+          <span id="inCount">0 字</span>
+          <span id="privacyNote">本地離線運行，文字唔會上傳</span>
         </div>
       </section>
 
       <section class="pane">
         <div class="pane-bar">
-          <span class="pane-label">Hong Kong Traditional</span>
+          <span class="pane-label" id="outLabel">香港繁體中文</span>
           <div class="actions">
-            <button id="downloadBtn" disabled>Download</button>
-            <button class="primary" id="copyBtn" disabled>Copy</button>
+            <button id="downloadBtn" disabled>下載</button>
+            <button class="primary" id="copyBtn" disabled>複製</button>
           </div>
         </div>
-        <div id="outputBox" class="output empty">Converted text appears here…</div>
+        <div id="outputBox" class="output empty">轉換結果會顯示喺呢度…</div>
         <div class="pane-foot">
           <label class="toggle-label">
             <input type="checkbox" id="highlightToggle" checked />
-            <span>Highlight ambiguous chars (click to swap)</span>
+            <span id="hlLabel">標示多義字（點擊切換）</span>
           </label>
           <span id="ambCount"></span>
         </div>
@@ -391,7 +399,7 @@
     </main>
 
     <footer>
-      <span>100% private &amp; offline · MIT License</span>
+      <span id="footerNote">100% 本地私隱離線運行 · MIT 授權</span>
       <a href="https://github.com/ming030890/anotheropencc" target="_blank" rel="noopener">GitHub</a>
     </footer>
   </div>
@@ -416,6 +424,92 @@
     const fileInput = document.getElementById("fileInput");
     const highlightToggle = document.getElementById("highlightToggle");
     const popover = document.getElementById("popover");
+    const langBtn = document.getElementById("langBtn");
+
+    const I18N = {
+      zh: {
+        title: "anotheropencc — 簡體轉香港繁體中文",
+        subtitle: "簡體 → 香港繁體中文",
+        loading: "載入中…",
+        ready: "離線就緒",
+        loadErr: (m) => `載入失敗：${m}`,
+        langBtn: "EN",
+        inLabel: "簡體／混合中文",
+        outLabel: "香港繁體中文",
+        sample: "範例",
+        openFile: "開啟檔案",
+        paste: "貼上",
+        clear: "清除",
+        download: "下載",
+        copy: "複製",
+        copied: "已複製",
+        placeholder: "輸入、貼上或拖放 .txt／.srt 檔案…",
+        emptyOut: "轉換結果會顯示喺呢度…",
+        chars: (n) => `${n.toLocaleString()} 字`,
+        amb: (n) => `${n} 個多義字`,
+        privacy: "本地離線運行，文字唔會上傳",
+        hlLabel: "標示多義字（點擊切換）",
+        orig: (ch) => `原字：${ch}`,
+        footer: "100% 本地私隱離線運行 · MIT 授權",
+      },
+      en: {
+        title: "anotheropencc — Simplified to HK Traditional Chinese",
+        subtitle: "Simplified → Hong Kong Traditional Chinese",
+        loading: "Loading…",
+        ready: "Offline ready",
+        loadErr: (m) => `Load error: ${m}`,
+        langBtn: "繁體中文",
+        inLabel: "Simplified / Mixed Chinese",
+        outLabel: "Hong Kong Traditional",
+        sample: "Sample",
+        openFile: "Open file",
+        paste: "Paste",
+        clear: "Clear",
+        download: "Download",
+        copy: "Copy",
+        copied: "Copied",
+        placeholder: "Type, paste, or drop a .txt / .srt file here…",
+        emptyOut: "Converted text appears here…",
+        chars: (n) => `${n.toLocaleString()} chars`,
+        amb: (n) => `${n} ambiguous`,
+        privacy: "Runs locally in your browser",
+        hlLabel: "Highlight ambiguous chars (click to swap)",
+        orig: (ch) => `Original: ${ch}`,
+        footer: "100% private & offline · MIT License",
+      },
+    };
+
+    let lang = localStorage.getItem("aocc_lang") || ((navigator.language || "").toLowerCase().startsWith("zh") ? "zh" : "en");
+    let modelReady = false;
+    let loadErrMsg = null;
+
+    function applyLang() {
+      const t = I18N[lang];
+      document.documentElement.lang = lang === "zh" ? "zh-HK" : "en";
+      document.title = t.title;
+      document.getElementById("subtitle").textContent = t.subtitle;
+      langBtn.textContent = t.langBtn;
+      document.getElementById("inLabel").textContent = t.inLabel;
+      document.getElementById("outLabel").textContent = t.outLabel;
+      sampleBtn.textContent = t.sample;
+      document.getElementById("fileBtnText").textContent = t.openFile;
+      pasteBtn.textContent = t.paste;
+      clearBtn.textContent = t.clear;
+      downloadBtn.textContent = t.download;
+      copyBtn.textContent = t.copy;
+      inputBox.placeholder = t.placeholder;
+      document.getElementById("privacyNote").textContent = t.privacy;
+      document.getElementById("hlLabel").textContent = t.hlLabel;
+      document.getElementById("footerNote").textContent = t.footer;
+      statusText.textContent = loadErrMsg ? t.loadErr(loadErrMsg) : (modelReady ? t.ready : t.loading);
+      renderOutput();
+    }
+
+    langBtn.addEventListener("click", () => {
+      lang = lang === "zh" ? "en" : "zh";
+      localStorage.setItem("aocc_lang", lang);
+      applyLang();
+    });
 
     let conv = null;
     let lastResult = null;
@@ -436,15 +530,16 @@
     }
 
     function renderOutput() {
+      const t = I18N[lang];
       const text = inputBox.value;
       const charLen = Array.from(text).length;
-      inCount.textContent = `${charLen.toLocaleString()} chars`;
+      inCount.textContent = t.chars(charLen);
       clearBtn.disabled = charLen === 0;
 
       if (!conv || !text) {
         lastResult = null;
         outputBox.className = "output empty";
-        outputBox.textContent = "Converted text appears here…";
+        outputBox.textContent = t.emptyOut;
         copyBtn.disabled = true;
         downloadBtn.disabled = true;
         ambCount.textContent = "";
@@ -456,7 +551,7 @@
       outputBox.className = "output";
 
       const ambN = lastResult.decisions.size;
-      ambCount.textContent = ambN > 0 ? `${ambN} ambiguous` : "";
+      ambCount.textContent = ambN > 0 ? t.amb(ambN) : "";
 
       if (!highlightToggle.checked || ambN === 0 || charLen > 12000) {
         outputBox.textContent = getFinalText();
@@ -504,7 +599,7 @@
 
       const current = overrides.get(idx) ?? dec.dst;
       popover.innerHTML =
-        `<div class="pop-title">Original: ${escHtml(dec.src)}</div>` +
+        `<div class="pop-title">${escHtml(I18N[lang].orig(dec.src))}</div>` +
         dec.candidates
           .map(
             (c) =>
@@ -574,9 +669,8 @@
       const out = getFinalText();
       if (!out) return;
       await navigator.clipboard.writeText(out);
-      const orig = copyBtn.textContent;
-      copyBtn.textContent = "Copied";
-      setTimeout(() => (copyBtn.textContent = orig), 1200);
+      copyBtn.textContent = I18N[lang].copied;
+      setTimeout(() => (copyBtn.textContent = I18N[lang].copy), 1200);
     });
 
     async function loadFile(file) {
@@ -614,17 +708,21 @@
       URL.revokeObjectURL(url);
     });
 
+    applyLang();
+
     // Load model
     (async () => {
       try {
         const resp = await fetch("./s2hk.aocc");
         if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
         conv = new AoccConverter(await resp.arrayBuffer());
+        modelReady = true;
         dot.classList.add("ready");
-        statusText.textContent = "Offline ready";
+        statusText.textContent = I18N[lang].ready;
         if (inputBox.value) runConvert();
       } catch (err) {
-        statusText.textContent = `Load error: ${err.message}`;
+        loadErrMsg = err.message;
+        statusText.textContent = I18N[lang].loadErr(err.message);
       }
     })();
   </script>

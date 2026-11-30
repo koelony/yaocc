@@ -1,5 +1,7 @@
 # anotheropencc
 
+**English** | [繁體中文（香港）](README.zh-HK.md)
+
 A zero-dependency, `mmap`-friendly **Simplified → Traditional Chinese (Hong Kong / Cantonese)** converter in pure Rust.
 
 **[Try the Free Online Tool →](https://ming030890.github.io/anotheropencc/)** *(100% client-side in your browser — supports `.txt`/`.srt` files, zero data sent to any server)*
