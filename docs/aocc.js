@@ -50,7 +50,7 @@ function isAsciiDigit(cp) {
 }
 function parseDirHead(ab, dv, hdrOff, inDim) {
     const h = (idx) => dv.getUint32(hdrOff + idx * 4, true);
-    const prepass1to1 = h(0) !== 0;
+    const prepass1to1 = (h(0) & 1) !== 0;
     const h1 = h(1);
     const h2 = h(2);
     const numAmb = h(3);

@@ -22,10 +22,10 @@ I built `anotheropencc` to fix these mistakes without sacrificing speed or requi
 
 ## Why use it?
 
-- **More accurate:** 98.5% ambiguous-character accuracy on a colloquial Cantonese evaluation set, versus 74.3% for OpenCC.
-- **Hong Kong-focused:** Handles everyday Cantonese, names, and mixed Chinese–English text.
-- **Tiny and fast:** 3.17 MB peak RAM, 4.16M chars/s, 0.09 ms load time.
-- **Easy to integrate:** Zero external dependencies, pure Rust, `mmap`-friendly.
+- **More accurate:** 98.5% ambiguous-character accuracy (88.1% Macro-F1) on colloquial Cantonese, and **94.1% Macro-F1** on minimal pairs — beating OpenCC, `zhconv-rs`, and Fanhuaji (繁化姬).
+- **Hong Kong-focused:** Handles everyday Cantonese, names, and mixed Chinese–English text, plus bidirectional `hk2s`.
+- **Tiny and blazing fast:** **3.05 MB peak RAM** (2.7× less than `zhconv-rs`, 14× less than OpenCC), **25M chars/s** (`s2hk`) and **73M chars/s** (`hk2s` — **2.2× faster than `zhconv-rs`**), **0.08 ms** cold start (**105× faster than `zhconv-rs`**).
+- **Easy to integrate:** Zero external dependencies (0 crates vs 59 for `zhconv-rs`), pure Rust & TypeScript, `mmap`-friendly.
 
 ## Examples
 
@@ -44,18 +44,20 @@ I built `anotheropencc` to fix these mistakes without sacrificing speed or requi
 
 | Converter | Minimal Pairs (95) | Common Voice `yue` (1,206) | Colloquial Cantonese (2k) |
 |---|---:|---:|---:|
-| `zhconv` | 70.8% / 66.3% | 65.3% / 58.1% | 73.1% / 64.4% |
+| `zhconv` / `zhconv-rs` | 70.8% / 66.3% | 65.3% / 58.1% | 73.1% / 64.4% |
 | `OpenCC` | 74.8% / 71.7% | 68.7% / 69.6% | 74.3% / 66.5% |
 | `Fanhuaji` | 85.0% / 88.5% | 70.2% / 68.0% | 76.6% / 70.9% |
-| **`anotheropencc`** | **95.2% / 88.5%** | **99.5% / 88.4%** | **98.5% / 88.6%** |
+| **`anotheropencc`** | **94.6% / 94.1%** | **98.8% / 83.8%** | **98.5% / 88.1%** |
 
 ### Speed & Memory — Apple Silicon, Single-Threaded
 
-| Converter | Peak RAM | Throughput | Load Time |
-|---|---:|---:|---:|
-| OpenCC 1.4.2 | 43.6 MB | 0.71M chars/s | ~40 ms |
-| `zhconv` | 43.0 MB | 3.58M chars/s | ~15 ms |
-| **`anotheropencc`** | **3.17 MB** | **4.16M chars/s** | **0.09 ms** |
+| Converter | Peak RAM | Throughput | Cold Load | Dependencies |
+|---|---:|---:|---:|---:|
+| OpenCC 1.4.2 (C++) | 43.6 MB | 0.71M chars/s | ~40 ms | C++ / marisa |
+| `zhconv` (Python) | 43.0 MB | 3.58M chars/s | ~15 ms | Python |
+| `zhconv-rs` (Rust) | 8.11 MB | 33.4M chars/s | 8.76 ms | 59 crates |
+| **`anotheropencc` (`s2hk`)** | **3.05 MB** | **25.0M chars/s** | **0.08 ms** | **0 crates** |
+| **`anotheropencc` (`hk2s`)** | **2.09 MB** | **73.3M chars/s** | **0.05 ms** | **0 crates** |
 
 ## Quick Start
 

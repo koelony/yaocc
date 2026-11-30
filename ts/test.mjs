@@ -17,7 +17,8 @@ test("s2hk: Cantonese A-not-A, code-switching, and proper nouns", () => {
   assert.equal(conv.s2hk("陶杰今日写咗篇专栏"), "陶傑今日寫咗篇專欄");
   assert.equal(conv.s2hk("周杰伦嚟香港开演唱会"), "周杰倫嚟香港開演唱會");
   assert.equal(conv.s2hk("李连杰拍过好多功夫片"), "李連杰拍過好多功夫片");
-  assert.equal(conv.s2hk("佢读计算机系"), "佢讀計算機系");
+  assert.equal(conv.s2hk("太阳系有八大行星"), "太陽系有八大行星");
+  assert.equal(conv.s2hk("我哋保持联系"), "我哋保持聯繫");
 });
 
 test("hk2s: Traditional -> Simplified disambiguation (shared embeddings)", () => {

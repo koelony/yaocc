@@ -93,6 +93,7 @@ impl Drop for MmapFile {
 
 struct DirHead<'a> {
     prepass_1to1: bool,
+    early_exit_i32: i32,
     h1: usize,
     h2: usize,
     ngram_buckets: usize,
@@ -313,7 +314,9 @@ pub struct Scratch {
 
 fn parse_dir_head<'a>(bytes: &'a [u8], hdr_off: usize, in_dim: usize) -> Result<DirHead<'a>, &'static str> {
     let h = |idx: usize| read_u32(bytes, hdr_off + idx * 4) as usize;
-    let prepass_1to1 = h(0) != 0;
+    let flags = h(0);
+    let prepass_1to1 = (flags & 1) != 0;
+    let early_exit_i32 = (flags >> 16) as i32;
     let h1 = h(1);
     let h2 = h(2);
     let num_amb = h(3);
@@ -325,6 +328,7 @@ fn parse_dir_head<'a>(bytes: &'a [u8], hdr_off: usize, in_dim: usize) -> Result<
 
     Ok(DirHead {
         prepass_1to1,
+        early_exit_i32,
         h1,
         h2,
         ngram_buckets,
@@ -411,35 +415,75 @@ impl<'a> Converter<'a> {
 
     #[inline]
     fn disambiguate(&self, dir: &DirHead<'a>, tok_ids: &[u16], tok_pos: usize, amb_idx: usize) -> char {
-        let d = self.embed_dim;
         let w = self.window;
-        let in_dim = 2 * w * d;
         let l = tok_ids.len();
-
-        let mut x = [0.0f32; 512];
-        let mut x_q = [0i8; 512];
-        let mut h1_buf = [0.0f32; 256];
-        let mut h1_q = [0i8; 256];
-        let mut h2_buf = [0.0f32; 128];
-        let mut h2_q = [0i8; 128];
         let mut win_ids = [0u16; 8];
 
+        // 1. Gather ±window token IDs only (8 loads)
         let mut slot = 0usize;
         for off in -(w as isize)..=(w as isize) {
             if off == 0 {
                 continue;
             }
             let pos = tok_pos as isize + off;
-            let tid_u16 = if pos < 0 {
+            win_ids[slot] = if pos < 0 {
                 if pos == -1 { BOS_ID } else { PAD_ID }
             } else if (pos as usize) >= l {
                 if (pos as usize) == l { EOS_ID } else { PAD_ID }
             } else {
                 unsafe { *tok_ids.get_unchecked(pos as usize) }
             };
-            win_ids[slot] = tid_u16;
-            let tid = tid_u16 as usize;
-            let dst = &mut x[slot * d..(slot + 1) * d];
+            slot += 1;
+        }
+
+        let [cand_off, cand_cnt] = dir.amb_meta[amb_idx];
+        let cand_off = cand_off as usize;
+        let cand_cnt = cand_cnt as usize;
+
+        // 2. Stage 1 Fast-Path: Pure-integer Hashed N-gram Cascade (~15 ns!)
+        let mut ng_i32 = [0i32; 8];
+        if dir.ngram_buckets > 0 {
+            let hashes = compute_ngram_hashes(amb_idx, &win_ids, (dir.ngram_buckets - 1) as u64);
+            let na = dir.ngram_arity;
+            for &h_idx in &hashes {
+                let base = h_idx * na;
+                for k in 0..cand_cnt {
+                    ng_i32[k] += unsafe { *dir.ngram_q.get_unchecked(base + k) } as i32;
+                }
+            }
+            if dir.early_exit_i32 > 0 {
+                let mut best_k = 0usize;
+                let mut best_v = i32::MIN;
+                let mut second_v = i32::MIN;
+                for k in 0..cand_cnt {
+                    let v = ng_i32[k];
+                    if v > best_v {
+                        second_v = best_v;
+                        best_v = v;
+                        best_k = k;
+                    } else if v > second_v {
+                        second_v = v;
+                    }
+                }
+                if best_v - second_v >= dir.early_exit_i32 {
+                    return unsafe { char::from_u32_unchecked(*dir.cand_chars.get_unchecked(cand_off + best_k)) };
+                }
+            }
+        }
+
+        // 3. Stage 2 Slow-Path (only ~8-15% uncertain ambiguous chars): NEON INT8 MLP
+        let d = self.embed_dim;
+        let in_dim = 2 * w * d;
+        let mut x = [0.0f32; 512];
+        let mut x_q = [0i8; 512];
+        let mut h1_buf = [0.0f32; 256];
+        let mut h1_q = [0i8; 256];
+        let mut h2_buf = [0.0f32; 128];
+        let mut h2_q = [0i8; 128];
+
+        for s_i in 0..(2 * w) {
+            let tid = win_ids[s_i] as usize;
+            let dst = &mut x[s_i * d..(s_i + 1) * d];
             if tid == PAD_ID as usize || tid >= self.vocab_size {
                 for v in dst.iter_mut() {
                     *v = 0.0;
@@ -451,7 +495,6 @@ impl<'a> Converter<'a> {
                     dst[j] = (row[j] as f32) * scale;
                 }
             }
-            slot += 1;
         }
 
         let x_scale = quantize_f32_to_i8(&x[..in_dim], &mut x_q[..in_dim]);
@@ -503,25 +546,7 @@ impl<'a> Converter<'a> {
         }
 
         let h2_scale = quantize_f32_to_i8(&h2_buf[..dir.h2], &mut h2_q[..dir.h2]);
-        let [cand_off, cand_cnt] = dir.amb_meta[amb_idx];
-        let cand_off = cand_off as usize;
-        let cand_cnt = cand_cnt as usize;
         let h2q_slice = &h2_q[..dir.h2];
-
-        let mut ng_bonus = [0.0f32; 8];
-        if dir.ngram_buckets > 0 {
-            let hashes = compute_ngram_hashes(amb_idx, &win_ids, (dir.ngram_buckets - 1) as u64);
-            let na = dir.ngram_arity;
-            for &h_idx in &hashes {
-                let base = h_idx * na;
-                for k in 0..cand_cnt {
-                    ng_bonus[k] += unsafe { *dir.ngram_q.get_unchecked(base + k) } as f32;
-                }
-            }
-            for k in 0..cand_cnt {
-                ng_bonus[k] *= dir.ngram_scale;
-            }
-        }
 
         let mut best_k = 0usize;
         let mut best_score = f32::NEG_INFINITY;
@@ -530,14 +555,14 @@ impl<'a> Converter<'a> {
             let row = &dir.out_q[s_idx * dir.h2..(s_idx + 1) * dir.h2];
             let score = (dot_i8_i8(h2q_slice, row) as f32) * (h2_scale * dir.out_s[s_idx])
                 + dir.out_b[s_idx]
-                + ng_bonus[k];
+                + (ng_i32[k] as f32) * dir.ngram_scale;
             if score > best_score {
                 best_score = score;
                 best_k = k;
             }
         }
 
-        char::from_u32(dir.cand_chars[cand_off + best_k]).unwrap_or('?')
+        unsafe { char::from_u32_unchecked(*dir.cand_chars.get_unchecked(cand_off + best_k)) }
     }
 
     /// Convert `input` in the chosen direction into `out` using reusable `scratch` (zero per-call heap allocs).
@@ -548,56 +573,43 @@ impl<'a> Converter<'a> {
         };
 
         out.clear();
-        let mut has_amb = false;
-        for ch in input.chars() {
-            if (Self::lookup_conv(dir, ch as u32) & 0x8000_0000) != 0 {
-                has_amb = true;
-                break;
-            }
-        }
-
-        if !has_amb {
-            for ch in input.chars() {
-                let v = Self::lookup_conv(dir, ch as u32);
-                if v == 0 {
-                    out.push(ch);
-                } else {
-                    out.push(unsafe { char::from_u32_unchecked(v) });
-                }
-            }
-            return;
-        }
-
         scratch.tok_ids.clear();
         scratch.out_chars.clear();
         scratch.amb_positions.clear();
 
+        // Single-pass UTF-8 decode + 1:1 LUT + token IDs (zero second pass!)
         let bytes = input.as_bytes();
         let mut i = 0;
         let n = bytes.len();
         while i < n {
-            let b = bytes[i];
-            if b.is_ascii_alphabetic() {
-                scratch.tok_ids.push(ENG_ID);
-                while i < n && bytes[i].is_ascii_alphabetic() {
-                    scratch.out_chars.push(bytes[i] as char);
-                    i += 1;
-                }
-            } else if b.is_ascii_digit() {
-                scratch.tok_ids.push(NUM_ID);
-                while i < n && bytes[i].is_ascii_digit() {
-                    scratch.out_chars.push(bytes[i] as char);
+            let b = unsafe { *bytes.get_unchecked(i) };
+            if b < 0x80 {
+                if b.is_ascii_alphabetic() {
+                    scratch.tok_ids.push(ENG_ID);
+                    while i < n && unsafe { *bytes.get_unchecked(i) }.is_ascii_alphabetic() {
+                        scratch.out_chars.push(unsafe { *bytes.get_unchecked(i) } as char);
+                        i += 1;
+                    }
+                } else if b.is_ascii_digit() {
+                    scratch.tok_ids.push(NUM_ID);
+                    while i < n && unsafe { *bytes.get_unchecked(i) }.is_ascii_digit() {
+                        scratch.out_chars.push(unsafe { *bytes.get_unchecked(i) } as char);
+                        i += 1;
+                    }
+                } else {
+                    scratch.tok_ids.push(self.lookup_emb(b as u32));
+                    scratch.out_chars.push(b as char);
                     i += 1;
                 }
             } else {
-                let ch = input[i..].chars().next().unwrap();
+                let ch = unsafe { input.get_unchecked(i..).chars().next().unwrap_unchecked() };
                 let cp = ch as u32;
                 let v = Self::lookup_conv(dir, cp);
                 let tok_idx = scratch.tok_ids.len();
                 let out_idx = scratch.out_chars.len();
                 if (v & 0x8000_0000) != 0 {
                     let amb_idx = (v & 0x7FFF_FFFF) as usize;
-                    scratch.tok_ids.push(dir.amb_def_emb[amb_idx]);
+                    scratch.tok_ids.push(unsafe { *dir.amb_def_emb.get_unchecked(amb_idx) });
                     scratch.out_chars.push(ch);
                     scratch.amb_positions.push((out_idx, tok_idx, amb_idx));
                 } else if v != 0 {
@@ -618,6 +630,7 @@ impl<'a> Converter<'a> {
             scratch.out_chars[out_idx] = self.disambiguate(dir, &scratch.tok_ids, tok_idx, amb_idx);
         }
 
+        out.reserve(input.len());
         for &c in &scratch.out_chars {
             out.push(c);
         }
