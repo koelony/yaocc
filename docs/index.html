@@ -164,7 +164,7 @@
       border-radius: var(--radius);
       display: flex;
       flex-direction: column;
-      min-height: 290px;
+      min-height: 420px;
       overflow: hidden;
     }
     .pane-head {
@@ -244,7 +244,6 @@
     .tip-src { color: var(--muted); margin-bottom: 2px; }
     .tip-top { color: var(--green); font-weight: 600; }
 
-    /* Preset chips */
     .presets {
       display: flex;
       align-items: center;
@@ -268,74 +267,9 @@
       background: var(--accent-soft);
     }
 
-    /* Compact Info & Benchmarks below */
-    .section {
-      margin-top: 40px;
-    }
-    .section h2 {
-      font-size: 1.08rem;
-      margin: 0 0 12px;
-      font-weight: 650;
-      letter-spacing: -0.01em;
-    }
-    .metrics-row {
-      display: grid;
-      grid-template-columns: repeat(4, 1fr);
-      gap: 12px;
-      margin-bottom: 24px;
-    }
-    @media (max-width: 720px) {
-      .metrics-row { grid-template-columns: repeat(2, 1fr); }
-    }
-    .stat-card {
-      background: var(--surface);
-      border: 1px solid var(--border);
-      border-radius: var(--radius);
-      padding: 14px 16px;
-    }
-    .stat-val {
-      font-size: 1.45rem;
-      font-weight: 700;
-      color: var(--accent);
-      letter-spacing: -0.02em;
-    }
-    .stat-label {
-      font-size: 0.8rem;
-      color: var(--muted);
-      margin-top: 2px;
-    }
-
-    table {
-      width: 100%;
-      border-collapse: collapse;
-      background: var(--surface);
-      border: 1px solid var(--border);
-      border-radius: var(--radius);
-      overflow: hidden;
-      font-size: 0.86rem;
-    }
-    th, td {
-      text-align: left;
-      padding: 9px 12px;
-      border-bottom: 1px solid var(--border);
-    }
-    th {
-      color: var(--muted);
-      font-weight: 600;
-      font-size: 0.78rem;
-      text-transform: uppercase;
-      letter-spacing: 0.03em;
-      background: rgba(255, 255, 255, 0.02);
-    }
-    tr:last-child td { border-bottom: none; }
-    tr.highlight td { background: rgba(56, 189, 248, 0.08); font-weight: 600; }
-    .num { text-align: right; font-variant-numeric: tabular-nums; }
-    .bad { color: var(--red); }
-    .good { color: var(--green); }
-
     footer {
-      margin-top: 44px;
-      padding-top: 18px;
+      margin-top: 28px;
+      padding-top: 14px;
       border-top: 1px solid var(--border);
       font-size: 0.8rem;
       color: var(--muted);
@@ -411,82 +345,9 @@
       <button class="chip" data-text="张台上面有杯水，去柜台办理手续，听日有台风打过嚟。">台 / 枱 / 檯 / 颱</button>
     </div>
 
-    <div class="section">
-      <div class="metrics-row">
-        <div class="stat-card">
-          <div class="stat-val">99.5%</div>
-          <div class="stat-label">Common Voice `yue` Ambiguous Acc</div>
-        </div>
-        <div class="stat-card">
-          <div class="stat-val">4.16M</div>
-          <div class="stat-label">chars/sec in Rust (5.9× OpenCC)</div>
-        </div>
-        <div class="stat-card">
-          <div class="stat-val">3.17 MB</div>
-          <div class="stat-label">Peak RSS (13.7× less than OpenCC)</div>
-        </div>
-        <div class="stat-card">
-          <div class="stat-val">1.97 MB</div>
-          <div class="stat-label">Zero-copy `mmap` INT8 model</div>
-        </div>
-      </div>
-
-      <h2>Benchmark vs. OpenCC, zhconv, and Fanhuaji (繁化姬)</h2>
-      <div style="overflow-x: auto;">
-        <table>
-          <thead>
-            <tr>
-              <th>Converter</th>
-              <th class="num">Minimal Pairs (ACA / F1)</th>
-              <th class="num">Common Voice `yue` (ACA / F1)</th>
-              <th class="num">Colloquial Cantonese (ACA / F1)</th>
-              <th class="num">Peak RAM</th>
-            </tr>
-          </thead>
-          <tbody>
-            <tr>
-              <td>hanziconv</td>
-              <td class="num">60.5% / 30.4%</td>
-              <td class="num">80.8% / 33.5%</td>
-              <td class="num">75.0% / 30.4%</td>
-              <td class="num">—</td>
-            </tr>
-            <tr>
-              <td>zhconv (zh-hk)</td>
-              <td class="num">70.8% / 66.3%</td>
-              <td class="num">65.3% / 58.1%</td>
-              <td class="num">73.1% / 64.4%</td>
-              <td class="num">43.0 MB</td>
-            </tr>
-            <tr>
-              <td>OpenCC 1.4.2 (s2hk)</td>
-              <td class="num">74.8% / 71.7%</td>
-              <td class="num">68.7% / 69.6%</td>
-              <td class="num">74.3% / 66.5%</td>
-              <td class="num">43.6 MB</td>
-            </tr>
-            <tr>
-              <td>Fanhuaji / 繁化姬 (Hongkong)</td>
-              <td class="num">85.0% / 88.5%</td>
-              <td class="num">70.2% / 68.0%</td>
-              <td class="num">76.6% / 70.9%</td>
-              <td class="num">Cloud API</td>
-            </tr>
-            <tr class="highlight">
-              <td>anotheropencc (Rust / Browser)</td>
-              <td class="num good">95.2% / 88.5%</td>
-              <td class="num good">99.5% / 88.4%</td>
-              <td class="num good">98.5% / 88.6%</td>
-              <td class="num good">3.17 MB</td>
-            </tr>
-          </tbody>
-        </table>
-      </div>
-    </div>
-
     <footer>
-      <span>Open-source (MIT) · Pure Rust `mmap` engine + zero-dependency browser runner</span>
-      <span><a href="https://github.com/ming030890/anotheropencc" target="_blank" rel="noopener">github.com/ming030890/anotheropencc</a></span>
+      <span>100% client-side · MIT License</span>
+      <span><a href="https://github.com/ming030890/anotheropencc" target="_blank" rel="noopener">GitHub</a></span>
     </footer>
   </div>
 
