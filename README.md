@@ -2,6 +2,8 @@
 
 A zero-dependency, `mmap`-friendly **Simplified → Traditional Chinese (Hong Kong / Cantonese)** converter in pure Rust.
 
+**[Try the Free Online Tool →](https://ming030890.github.io/anotheropencc/)** *(100% client-side in your browser — supports `.txt`/`.srt` files, zero data sent to any server)*
+
 **Faster, 13.7× less RAM, and far more accurate than OpenCC, `zhconv`, and Fanhuaji (繁化姬).** Optimized for Hong Kong Chinese (`zh-HK` / Cantonese `yue`) and mixed-script text.
 
 ---

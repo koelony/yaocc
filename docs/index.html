@@ -1,0 +1,645 @@
+<!DOCTYPE html>
+<html lang="zh-HK">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>anotheropencc — Free Simplified to Hong Kong Traditional Chinese Converter</title>
+  <meta name="description" content="Free, instant, 100% private Simplified to Hong Kong Traditional Chinese / Cantonese converter. Runs locally in your browser with higher accuracy than OpenCC, zhconv, and Fanhuaji." />
+  <style>
+    :root {
+      --bg: #0b0e14;
+      --surface: #121722;
+      --surface-2: #192030;
+      --border: #263044;
+      --text: #e6ecf5;
+      --muted: #8b98b0;
+      --accent: #38bdf8;
+      --accent-soft: rgba(56, 189, 248, 0.14);
+      --green: #34d399;
+      --amber: #fbbf24;
+      --amber-soft: rgba(251, 191, 36, 0.16);
+      --red: #f87171;
+      --radius: 12px;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang HK", "Noto Sans CJK HK", "Microsoft JhengHei", sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      line-height: 1.55;
+      -webkit-font-smoothing: antialiased;
+    }
+    a { color: var(--accent); text-decoration: none; }
+    a:hover { text-decoration: underline; }
+    .container {
+      max-width: 1040px;
+      margin: 0 auto;
+      padding: 20px 18px 64px;
+    }
+
+    /* Top bar */
+    header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      flex-wrap: wrap;
+      gap: 12px;
+      margin-bottom: 18px;
+    }
+    .brand {
+      display: flex;
+      align-items: baseline;
+      gap: 10px;
+    }
+    .brand h1 {
+      margin: 0;
+      font-size: 1.35rem;
+      font-weight: 700;
+      letter-spacing: -0.02em;
+    }
+    .badge {
+      font-size: 0.72rem;
+      font-weight: 600;
+      padding: 3px 8px;
+      border-radius: 999px;
+      background: var(--accent-soft);
+      color: var(--accent);
+      border: 1px solid rgba(56, 189, 248, 0.28);
+    }
+    .header-right {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      font-size: 0.85rem;
+      color: var(--muted);
+    }
+    .status-dot {
+      display: inline-block;
+      width: 8px;
+      height: 8px;
+      border-radius: 50%;
+      background: var(--amber);
+      margin-right: 6px;
+    }
+    .status-dot.ready { background: var(--green); }
+    .gh-btn {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 6px 12px;
+      border-radius: 8px;
+      background: var(--surface-2);
+      border: 1px solid var(--border);
+      color: var(--text);
+      font-size: 0.84rem;
+      font-weight: 500;
+    }
+    .gh-btn:hover { background: #222b3e; text-decoration: none; }
+
+    /* Toolbar */
+    .toolbar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      flex-wrap: wrap;
+      gap: 10px;
+      margin-bottom: 10px;
+    }
+    .toolbar-left, .toolbar-right {
+      display: flex;
+      align-items: center;
+      flex-wrap: wrap;
+      gap: 8px;
+    }
+    select, button {
+      font-family: inherit;
+      font-size: 0.84rem;
+      border-radius: 8px;
+      border: 1px solid var(--border);
+      background: var(--surface);
+      color: var(--text);
+      padding: 7px 12px;
+      cursor: pointer;
+      transition: background 0.15s, border-color 0.15s;
+    }
+    select:hover, button:hover {
+      background: var(--surface-2);
+      border-color: #3a4864;
+    }
+    button.primary {
+      background: var(--accent);
+      color: #06131f;
+      border-color: transparent;
+      font-weight: 600;
+    }
+    button.primary:hover { background: #60ccf9; }
+    .file-label {
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      font-size: 0.84rem;
+      border-radius: 8px;
+      border: 1px solid var(--border);
+      background: var(--surface);
+      color: var(--text);
+      padding: 7px 12px;
+      cursor: pointer;
+    }
+    .file-label:hover { background: var(--surface-2); }
+    .file-label input { display: none; }
+
+    /* Main dual-pane converter */
+    .converter-grid {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 14px;
+    }
+    @media (max-width: 760px) {
+      .converter-grid { grid-template-columns: 1fr; }
+    }
+    .pane {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      display: flex;
+      flex-direction: column;
+      min-height: 290px;
+      overflow: hidden;
+    }
+    .pane-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 10px 14px;
+      border-bottom: 1px solid var(--border);
+      font-size: 0.8rem;
+      color: var(--muted);
+      background: rgba(255, 255, 255, 0.015);
+    }
+    .pane-head strong { color: var(--text); font-weight: 600; }
+    textarea {
+      flex: 1;
+      width: 100%;
+      min-height: 220px;
+      padding: 14px 16px;
+      border: none;
+      outline: none;
+      resize: vertical;
+      background: transparent;
+      color: var(--text);
+      font-family: inherit;
+      font-size: 1.08rem;
+      line-height: 1.75;
+    }
+    textarea::placeholder { color: #56637a; }
+    .output-box {
+      flex: 1;
+      min-height: 220px;
+      padding: 14px 16px;
+      font-size: 1.08rem;
+      line-height: 1.75;
+      white-space: pre-wrap;
+      word-break: break-word;
+      overflow-y: auto;
+    }
+    .pane-foot {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 8px 14px;
+      border-top: 1px solid var(--border);
+      font-size: 0.78rem;
+      color: var(--muted);
+    }
+
+    /* Highlighted ambiguous characters */
+    .amb {
+      position: relative;
+      display: inline-block;
+      background: var(--amber-soft);
+      border-bottom: 1.5px solid var(--amber);
+      border-radius: 3px;
+      padding: 0 1px;
+      cursor: help;
+    }
+    .amb:hover .tip { display: block; }
+    .tip {
+      display: none;
+      position: absolute;
+      bottom: calc(100% + 6px);
+      left: 50%;
+      transform: translateX(-50%);
+      background: #0d1119;
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 6px 10px;
+      font-size: 0.75rem;
+      line-height: 1.45;
+      white-space: nowrap;
+      z-index: 50;
+      box-shadow: 0 8px 24px rgba(0, 0, 0, 0.45);
+      color: var(--text);
+    }
+    .tip-src { color: var(--muted); margin-bottom: 2px; }
+    .tip-top { color: var(--green); font-weight: 600; }
+
+    /* Preset chips */
+    .presets {
+      display: flex;
+      align-items: center;
+      flex-wrap: wrap;
+      gap: 7px;
+      margin-top: 12px;
+      font-size: 0.8rem;
+      color: var(--muted);
+    }
+    .chip {
+      padding: 4px 10px;
+      border-radius: 999px;
+      background: var(--surface);
+      border: 1px solid var(--border);
+      color: var(--text);
+      font-size: 0.8rem;
+      cursor: pointer;
+    }
+    .chip:hover {
+      border-color: var(--accent);
+      background: var(--accent-soft);
+    }
+
+    /* Compact Info & Benchmarks below */
+    .section {
+      margin-top: 40px;
+    }
+    .section h2 {
+      font-size: 1.08rem;
+      margin: 0 0 12px;
+      font-weight: 650;
+      letter-spacing: -0.01em;
+    }
+    .metrics-row {
+      display: grid;
+      grid-template-columns: repeat(4, 1fr);
+      gap: 12px;
+      margin-bottom: 24px;
+    }
+    @media (max-width: 720px) {
+      .metrics-row { grid-template-columns: repeat(2, 1fr); }
+    }
+    .stat-card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      padding: 14px 16px;
+    }
+    .stat-val {
+      font-size: 1.45rem;
+      font-weight: 700;
+      color: var(--accent);
+      letter-spacing: -0.02em;
+    }
+    .stat-label {
+      font-size: 0.8rem;
+      color: var(--muted);
+      margin-top: 2px;
+    }
+
+    table {
+      width: 100%;
+      border-collapse: collapse;
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      overflow: hidden;
+      font-size: 0.86rem;
+    }
+    th, td {
+      text-align: left;
+      padding: 9px 12px;
+      border-bottom: 1px solid var(--border);
+    }
+    th {
+      color: var(--muted);
+      font-weight: 600;
+      font-size: 0.78rem;
+      text-transform: uppercase;
+      letter-spacing: 0.03em;
+      background: rgba(255, 255, 255, 0.02);
+    }
+    tr:last-child td { border-bottom: none; }
+    tr.highlight td { background: rgba(56, 189, 248, 0.08); font-weight: 600; }
+    .num { text-align: right; font-variant-numeric: tabular-nums; }
+    .bad { color: var(--red); }
+    .good { color: var(--green); }
+
+    footer {
+      margin-top: 44px;
+      padding-top: 18px;
+      border-top: 1px solid var(--border);
+      font-size: 0.8rem;
+      color: var(--muted);
+      display: flex;
+      justify-content: space-between;
+      flex-wrap: wrap;
+      gap: 10px;
+    }
+  </style>
+</head>
+<body>
+  <div class="container">
+    <header>
+      <div class="brand">
+        <h1>anotheropencc</h1>
+        <span class="badge">zh-HK / Cantonese</span>
+      </div>
+      <div class="header-right">
+        <span id="status"><span class="status-dot" id="statusDot"></span>Loading 1.97 MB model…</span>
+        <a class="gh-btn" href="https://github.com/ming030890/anotheropencc" target="_blank" rel="noopener">
+          GitHub ↗
+        </a>
+      </div>
+    </header>
+
+    <div class="toolbar">
+      <div class="toolbar-left">
+        <select id="modelSelect" title="Choose model">
+          <option value="s2hk_v7_surgical.aocc">Model: v7 Spoken / Cantonese ASR (99.5% CV21)</option>
+          <option value="s2hk_v8_web.aocc">Model: v8 Mixed / HK Web (90.8% Minimal Pairs)</option>
+        </select>
+        <label class="file-label" title="Convert a local .txt, .srt, or .md file completely offline">
+          Upload .txt / .srt
+          <input type="file" id="fileInput" accept=".txt,.srt,.vtt,.md,.csv,.tsv" />
+        </label>
+        <button id="downloadBtn" title="Download converted text">Download</button>
+      </div>
+      <div class="toolbar-right">
+        <button id="toggleHighlightBtn" title="Highlight disambiguated 1:N characters">Highlight Ambiguous: ON</button>
+        <button id="clearBtn">Clear</button>
+        <button id="copyBtn" class="primary">Copy Output</button>
+      </div>
+    </div>
+
+    <div class="converter-grid">
+      <div class="pane">
+        <div class="pane-head">
+          <strong>Input (Simplified / Mixed Chinese)</strong>
+          <span id="inStats">0 chars</span>
+        </div>
+        <textarea id="inputBox" placeholder="Type or paste Simplified / mixed Chinese here…&#10;e.g. 游唔游水、佢系咪已经 send 咗 email、陶杰今日写咗篇专栏"></textarea>
+        <div class="pane-foot">
+          <span>100% client-side — your text never leaves your browser</span>
+        </div>
+      </div>
+
+      <div class="pane">
+        <div class="pane-head">
+          <strong>Output (Hong Kong Traditional Chinese)</strong>
+          <span id="outStats">Hover highlighted chars to inspect</span>
+        </div>
+        <div id="outputBox" class="output-box"></div>
+        <div class="pane-foot">
+          <span id="latencyStats">—</span>
+          <span id="ambStats">0 ambiguous chars</span>
+        </div>
+      </div>
+    </div>
+
+    <div class="presets">
+      <span>Try:</span>
+      <button class="chip" data-text="听日游唔游水？游完水冲唔冲凉？件衫干唔干净？">A-not-A (游唔游水)</button>
+      <button class="chip" data-text="佢系咪已经 send 咗 email？我做晒功课喇，唔该晒！">Code-switch & 晒</button>
+      <button class="chip" data-text="陶杰今日写咗篇专栏，周杰伦嚟香港开演唱会，李连杰拍过好多功夫片，余文乐系香港演员。">Proper Nouns</button>
+      <button class="chip" data-text="佢读计算机系，同佢有密切关系，请系上安全带。">系 / 係 / 繫</button>
+      <button class="chip" data-text="雇员条例保障打工仔，佢获得金紫荆勋章，端午节食糭。">HK Usage</button>
+      <button class="chip" data-text="张台上面有杯水，去柜台办理手续，听日有台风打过嚟。">台 / 枱 / 檯 / 颱</button>
+    </div>
+
+    <div class="section">
+      <div class="metrics-row">
+        <div class="stat-card">
+          <div class="stat-val">99.5%</div>
+          <div class="stat-label">Common Voice `yue` Ambiguous Acc</div>
+        </div>
+        <div class="stat-card">
+          <div class="stat-val">4.16M</div>
+          <div class="stat-label">chars/sec in Rust (5.9× OpenCC)</div>
+        </div>
+        <div class="stat-card">
+          <div class="stat-val">3.17 MB</div>
+          <div class="stat-label">Peak RSS (13.7× less than OpenCC)</div>
+        </div>
+        <div class="stat-card">
+          <div class="stat-val">1.97 MB</div>
+          <div class="stat-label">Zero-copy `mmap` INT8 model</div>
+        </div>
+      </div>
+
+      <h2>Benchmark vs. OpenCC, zhconv, and Fanhuaji (繁化姬)</h2>
+      <div style="overflow-x: auto;">
+        <table>
+          <thead>
+            <tr>
+              <th>Converter</th>
+              <th class="num">Minimal Pairs (ACA / F1)</th>
+              <th class="num">Common Voice `yue` (ACA / F1)</th>
+              <th class="num">Colloquial Cantonese (ACA / F1)</th>
+              <th class="num">Peak RAM</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td>hanziconv</td>
+              <td class="num">60.5% / 30.4%</td>
+              <td class="num">80.8% / 33.5%</td>
+              <td class="num">75.0% / 30.4%</td>
+              <td class="num">—</td>
+            </tr>
+            <tr>
+              <td>zhconv (zh-hk)</td>
+              <td class="num">70.8% / 66.3%</td>
+              <td class="num">65.3% / 58.1%</td>
+              <td class="num">73.1% / 64.4%</td>
+              <td class="num">43.0 MB</td>
+            </tr>
+            <tr>
+              <td>OpenCC 1.4.2 (s2hk)</td>
+              <td class="num">74.8% / 71.7%</td>
+              <td class="num">68.7% / 69.6%</td>
+              <td class="num">74.3% / 66.5%</td>
+              <td class="num">43.6 MB</td>
+            </tr>
+            <tr>
+              <td>Fanhuaji / 繁化姬 (Hongkong)</td>
+              <td class="num">85.0% / 88.5%</td>
+              <td class="num">70.2% / 68.0%</td>
+              <td class="num">76.6% / 70.9%</td>
+              <td class="num">Cloud API</td>
+            </tr>
+            <tr class="highlight">
+              <td>anotheropencc v7 (Rust / Browser)</td>
+              <td class="num good">95.2% / 88.5%</td>
+              <td class="num good">99.5% / 88.4%</td>
+              <td class="num good">98.5% / 88.6%</td>
+              <td class="num good">3.17 MB</td>
+            </tr>
+            <tr class="highlight">
+              <td>anotheropencc v8 (Rust / Browser)</td>
+              <td class="num good">94.6% / 90.8%</td>
+              <td class="num good">99.3% / 87.7%</td>
+              <td class="num good">98.3% / 84.4%</td>
+              <td class="num good">3.17 MB</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+    </div>
+
+    <footer>
+      <span>Open-source (MIT) · Pure Rust `mmap` engine + zero-dependency browser runner</span>
+      <span><a href="https://github.com/ming030890/anotheropencc" target="_blank" rel="noopener">github.com/ming030890/anotheropencc</a></span>
+    </footer>
+  </div>
+
+  <script type="module">
+    import { AoccConverter } from "./aocc.js";
+
+    const inputBox = document.getElementById("inputBox");
+    const outputBox = document.getElementById("outputBox");
+    const statusEl = document.getElementById("status");
+    const inStats = document.getElementById("inStats");
+    const latencyStats = document.getElementById("latencyStats");
+    const ambStats = document.getElementById("ambStats");
+    const modelSelect = document.getElementById("modelSelect");
+    const copyBtn = document.getElementById("copyBtn");
+    const clearBtn = document.getElementById("clearBtn");
+    const downloadBtn = document.getElementById("downloadBtn");
+    const fileInput = document.getElementById("fileInput");
+    const toggleHighlightBtn = document.getElementById("toggleHighlightBtn");
+
+    const modelCache = new Map();
+    let conv = null;
+    let highlightAmbiguous = true;
+    let lastOutputText = "";
+    let lastFilename = "converted_hk.txt";
+
+    function escHtml(s) {
+      return s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+    }
+
+    async function loadModel(filename) {
+      statusEl.innerHTML = `<span class="status-dot"></span>Loading ${filename}…`;
+      if (!modelCache.has(filename)) {
+        const t0 = performance.now();
+        const resp = await fetch(`./${filename}`);
+        if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
+        const buf = await resp.arrayBuffer();
+        const c = new AoccConverter(buf);
+        modelCache.set(filename, { conv: c, ms: (performance.now() - t0).toFixed(0), mb: (buf.byteLength / 1048576).toFixed(2) });
+      }
+      const entry = modelCache.get(filename);
+      conv = entry.conv;
+      statusEl.innerHTML = `<span class="status-dot ready"></span>Ready · ${entry.mb} MB INT8 (local)`;
+      runConvert();
+    }
+
+    function runConvert() {
+      const text = inputBox.value;
+      const charLen = Array.from(text).length;
+      inStats.textContent = `${charLen.toLocaleString()} chars`;
+      if (!conv || !text) {
+        outputBox.textContent = "";
+        lastOutputText = "";
+        latencyStats.textContent = "—";
+        ambStats.textContent = "0 ambiguous chars";
+        return;
+      }
+
+      const t0 = performance.now();
+      const res = conv.convertDetailed(text);
+      const dt = performance.now() - t0;
+      lastOutputText = res.text;
+
+      latencyStats.textContent = dt < 1 ? `${(dt * 1000).toFixed(0)} µs` : `${dt.toFixed(2)} ms`;
+      ambStats.textContent = `${res.decisions.size} ambiguous char${res.decisions.size === 1 ? "" : "s"} resolved`;
+
+      if (!highlightAmbiguous || res.decisions.size === 0 || charLen > 12000) {
+        outputBox.textContent = res.text;
+        return;
+      }
+
+      const parts = [];
+      for (let i = 0; i < res.chars.length; i++) {
+        const dec = res.decisions.get(i);
+        if (!dec) {
+          parts.push(escHtml(res.chars[i]));
+        } else {
+          const rows = dec.candidates
+            .map((c, idx) => `<div class="${idx === 0 ? "tip-top" : ""}">${escHtml(c.char)} ${(c.prob * 100).toFixed(1)}%</div>`)
+            .join("");
+          parts.push(
+            `<span class="amb">${escHtml(dec.dst)}<span class="tip"><div class="tip-src">src: ${escHtml(dec.src)}</div>${rows}</span></span>`
+          );
+        }
+      }
+      outputBox.innerHTML = parts.join("");
+    }
+
+    inputBox.addEventListener("input", runConvert);
+    modelSelect.addEventListener("change", () => loadModel(modelSelect.value));
+
+    toggleHighlightBtn.addEventListener("click", () => {
+      highlightAmbiguous = !highlightAmbiguous;
+      toggleHighlightBtn.textContent = `Highlight Ambiguous: ${highlightAmbiguous ? "ON" : "OFF"}`;
+      runConvert();
+    });
+
+    copyBtn.addEventListener("click", async () => {
+      if (!lastOutputText) return;
+      await navigator.clipboard.writeText(lastOutputText);
+      const orig = copyBtn.textContent;
+      copyBtn.textContent = "Copied!";
+      setTimeout(() => (copyBtn.textContent = orig), 1200);
+    });
+
+    clearBtn.addEventListener("click", () => {
+      inputBox.value = "";
+      runConvert();
+      inputBox.focus();
+    });
+
+    fileInput.addEventListener("change", async (e) => {
+      const file = e.target.files?.[0];
+      if (!file) return;
+      lastFilename = file.name.replace(/(\.[^.]+)?$/, "_hk$1");
+      inputBox.value = await file.text();
+      runConvert();
+      fileInput.value = "";
+    });
+
+    downloadBtn.addEventListener("click", () => {
+      if (!lastOutputText) return;
+      const blob = new Blob([lastOutputText], { type: "text/plain;charset=utf-8" });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = lastFilename;
+      a.click();
+      URL.revokeObjectURL(url);
+    });
+
+    document.querySelectorAll(".chip").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        inputBox.value = btn.dataset.text;
+        runConvert();
+      });
+    });
+
+    // Default sample text
+    inputBox.value = "听日游唔游水？佢系咪已经 send 咗 email？\n陶杰今日写咗篇专栏，余文乐系香港演员，我做晒功课喇！";
+    loadModel(modelSelect.value).catch((err) => {
+      statusEl.innerHTML = `<span class="status-dot" style="background:var(--red)"></span>Failed to load model: ${err.message}`;
+    });
+  </script>
+</body>
+</html>
