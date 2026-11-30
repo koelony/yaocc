@@ -47,8 +47,7 @@ Essential Chinese script conversion still lacks a good lightweight converter. Di
 | `zhconv (zh-hk)` | 70.8% / **66.3%** | 65.3% / **58.1%** | 73.1% / **64.4%** |
 | `OpenCC (s2hk)` | 74.8% / **71.7%** | 68.7% / **69.6%** | 74.3% / **66.5%** |
 | `Fanhuaji / 繁化姬` | 85.0% / **88.5%** | 70.2% / **68.0%** | 76.6% / **70.9%** |
-| **`anotheropencc v7`** *(best for ASR/spoken)* | **95.2%** / **88.5%** | **99.5% / 88.4%** | **98.5% / 88.6%** |
-| **`anotheropencc v8`** *(best for mixed/web)* | 94.6% / **90.8%** | 99.3% / **87.7%** | 98.3% / **84.4%** |
+| **`anotheropencc` (Rust)** | **95.2% / 88.5%** | **99.5% / 88.4%** | **98.5% / 88.6%** |
 
 ---
 
@@ -56,13 +55,13 @@ Essential Chinese script conversion still lacks a good lightweight converter. Di
 
 ```bash
 cd rust && RUSTFLAGS="-C target-cpu=native" cargo build --release
-printf "游唔游水\n佢系咪已经 send 咗 email\n" | ./target/release/anotheropencc ../models/s2hk_v7_surgical.aocc
+printf "游唔游水\n佢系咪已经 send 咗 email\n" | ./target/release/anotheropencc ../models/s2hk.aocc
 ```
 
 ```rust
 use anotheropencc::{Converter, MmapFile};
 
-let mmap = MmapFile::open("models/s2hk_v7_surgical.aocc")?;
+let mmap = MmapFile::open("models/s2hk.aocc")?;
 let conv = Converter::from_bytes(mmap.as_bytes())?;
 assert_eq!(conv.convert("游唔游水"), "游唔游水");
 ```

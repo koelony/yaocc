@@ -363,10 +363,6 @@
 
     <div class="toolbar">
       <div class="toolbar-left">
-        <select id="modelSelect" title="Choose model">
-          <option value="s2hk_v7_surgical.aocc">Model: v7 Spoken / Cantonese ASR (99.5% CV21)</option>
-          <option value="s2hk_v8_web.aocc">Model: v8 Mixed / HK Web (90.8% Minimal Pairs)</option>
-        </select>
         <label class="file-label" title="Convert a local .txt, .srt, or .md file completely offline">
           Upload .txt / .srt
           <input type="file" id="fileInput" accept=".txt,.srt,.vtt,.md,.csv,.tsv" />
@@ -477,17 +473,10 @@
               <td class="num">Cloud API</td>
             </tr>
             <tr class="highlight">
-              <td>anotheropencc v7 (Rust / Browser)</td>
+              <td>anotheropencc (Rust / Browser)</td>
               <td class="num good">95.2% / 88.5%</td>
               <td class="num good">99.5% / 88.4%</td>
               <td class="num good">98.5% / 88.6%</td>
-              <td class="num good">3.17 MB</td>
-            </tr>
-            <tr class="highlight">
-              <td>anotheropencc v8 (Rust / Browser)</td>
-              <td class="num good">94.6% / 90.8%</td>
-              <td class="num good">99.3% / 87.7%</td>
-              <td class="num good">98.3% / 84.4%</td>
               <td class="num good">3.17 MB</td>
             </tr>
           </tbody>
@@ -510,7 +499,6 @@
     const inStats = document.getElementById("inStats");
     const latencyStats = document.getElementById("latencyStats");
     const ambStats = document.getElementById("ambStats");
-    const modelSelect = document.getElementById("modelSelect");
     const copyBtn = document.getElementById("copyBtn");
     const clearBtn = document.getElementById("clearBtn");
     const downloadBtn = document.getElementById("downloadBtn");
@@ -586,7 +574,6 @@
     }
 
     inputBox.addEventListener("input", runConvert);
-    modelSelect.addEventListener("change", () => loadModel(modelSelect.value));
 
     toggleHighlightBtn.addEventListener("click", () => {
       highlightAmbiguous = !highlightAmbiguous;
@@ -637,7 +624,7 @@
 
     // Default sample text
     inputBox.value = "听日游唔游水？佢系咪已经 send 咗 email？\n陶杰今日写咗篇专栏，余文乐系香港演员，我做晒功课喇！";
-    loadModel(modelSelect.value).catch((err) => {
+    loadModel("s2hk.aocc").catch((err) => {
       statusEl.innerHTML = `<span class="status-dot" style="background:var(--red)"></span>Failed to load model: ${err.message}`;
     });
   </script>
