@@ -1,0 +1,19 @@
+[build-system]
+requires = ["setuptools>=61.0"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "anotheropencc"
+version = "0.1.0"
+description = "Fast, lightweight, zero-dependency Python wrapper for anotheropencc (bidirectional Simplified <-> HK Traditional Chinese)"
+readme = "../README.md"
+license = { text = "MIT" }
+requires-python = ">=3.8"
+dependencies = []
+
+[project.scripts]
+anotheropencc-py = "anotheropencc.__main__:main"
+
+[tool.setuptools.packages.find]
+where = ["."]
+include = ["anotheropencc*"]

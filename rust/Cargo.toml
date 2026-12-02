@@ -3,6 +3,10 @@ name = "anotheropencc"
 version = "0.1.0"
 edition = "2021"
 
+[lib]
+name = "anotheropencc"
+crate-type = ["lib", "cdylib"]
+
 # Zero external dependencies! Pure Rust + POSIX mmap.
 [dependencies]
 

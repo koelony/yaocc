@@ -12,6 +12,8 @@ use std::os::unix::io::AsRawFd;
 use std::path::Path;
 use std::slice;
 
+pub mod ffi;
+
 const CJK_START: u32 = 0x4E00;
 const CJK_END: u32 = 0x9FFF;
 const CJK_LEN: usize = (CJK_END - CJK_START + 1) as usize;

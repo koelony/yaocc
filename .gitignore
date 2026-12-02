@@ -4,6 +4,7 @@ ts/node_modules/
 ts/dist/
 **/__pycache__/
 *.pyc
+*.egg-info/
 .DS_Store
 
 # Training data & PyTorch checkpoints

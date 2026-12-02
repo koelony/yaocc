@@ -76,6 +76,22 @@ assert_eq!(conv.s2hk("冲唔冲凉"), "沖唔沖涼");
 assert_eq!(conv.hk2s("乾隆皇帝去過江南，呢間房好乾淨"), "乾隆皇帝去过江南，呢间房好干净");
 ```
 
+**Python**（透過 `ctypes` 零依賴調用，批次吞吐量達 `20.8M 字/秒` `s2hk`／`40.9M 字/秒` `hk2s`，見 [`python/`](python/)）：
+
+```bash
+pip install -e python/
+```
+
+```python
+from anotheropencc import Converter
+
+with Converter() as conv:
+    conv.s2hk("冲唔冲凉")                                   # "沖唔沖涼"
+    conv.hk2s("皇后像後邊等")                                # "皇后像后边等"
+    conv.s2hk_batch(["冲唔冲凉", "干唔干净"])                 # ["沖唔沖涼", "乾唔乾淨"]
+    conv.convert_jsonl("in.jsonl", "out.jsonl", fields=["text", "response"])
+```
+
 **TypeScript / JavaScript**（支援 Node.js、Bun、Deno 同瀏覽器，零依賴，見 [`ts/`](ts/)）：
 
 ```ts
