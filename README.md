@@ -1,4 +1,10 @@
-# anotheropencc
+# yaocc (Yet Another OpenCC)
+
+Koelony fork of [anotheropencc by ming030890](https://github.com/ming030890/anotheropencc/tree/b28074beb7329edb5dbf3247ad6a0b1a8c0989e8), based on commit `b28074b`. Our Rust crate adds Windows support, optional aligned model embedding and cross-platform conversion tests. The AOCC04 model is unchanged. See [credits](CREDITS.md).
+
+For manual upstream updates, add `upstream` pointing to the linked repository, run `git fetch upstream`, review the diff, then cherry-pick selected commits or merge a reviewed revision. Upstream changes never land automatically.
+
+## Upstream overview
 
 **English** | [繁體中文（香港）](README.zh-HK.md)
 
