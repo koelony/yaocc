@@ -1,10 +1,13 @@
 [package]
-name = "anotheropencc"
+name = "yaocc"
 version = "0.1.0"
 edition = "2021"
 
+[features]
+bundled = []
+
 [lib]
-name = "anotheropencc"
+name = "yaocc"
 crate-type = ["lib", "cdylib"]
 
 # Zero external dependencies! Pure Rust + POSIX mmap.

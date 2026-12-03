@@ -69,12 +69,12 @@ I built `anotheropencc` to fix these mistakes without sacrificing speed or requi
 
 ```bash
 cd rust && RUSTFLAGS="-C target-cpu=native" cargo build --release
-printf "冲唔冲凉\n佢系咪已经 send 咗 email\n" | ./target/release/anotheropencc ../models/anotheropencc.aocc
-printf "乾隆皇帝去過江南，呢間房好乾淨\n" | ./target/release/anotheropencc ../models/anotheropencc.aocc --hk2s
+printf "冲唔冲凉\n佢系咪已经 send 咗 email\n" | ./target/release/yaocc ../models/anotheropencc.aocc
+printf "乾隆皇帝去過江南，呢間房好乾淨\n" | ./target/release/yaocc ../models/anotheropencc.aocc --hk2s
 ```
 
 ```rust
-use anotheropencc::{Converter, MmapFile};
+use yaocc::{Converter, MmapFile};
 
 let mmap = MmapFile::open("models/anotheropencc.aocc")?;
 let conv = Converter::from_bytes(mmap.as_bytes())?;

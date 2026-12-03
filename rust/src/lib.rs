@@ -6,10 +6,6 @@
 //! - Zero-copy borrowed slices directly over an `mmap`'d `.aocc` file.
 //! - O(1) flat LUT for 1:1 CJK chars; NEON INT8 2-layer ReLU MLP + hashed n-gram residual on ambiguous chars.
 
-use std::fs::File;
-use std::io;
-use std::os::unix::io::AsRawFd;
-use std::path::Path;
 use std::slice;
 
 pub mod ffi;
@@ -31,68 +27,70 @@ pub enum Direction {
     Hk2S = 1,
 }
 
-/// Minimal zero-dependency read-only POSIX mmap wrapper.
-pub struct MmapFile {
-    ptr: *mut u8,
-    len: usize,
-}
-
-unsafe impl Send for MmapFile {}
-unsafe impl Sync for MmapFile {}
-
-extern "C" {
-    fn mmap(
-        addr: *mut u8,
+#[cfg(unix)]
+mod mapping {
+    use std::fs::File;
+    use std::io;
+    use std::os::unix::io::AsRawFd;
+    use std::path::Path;
+    use std::slice;
+    /// Minimal zero-dependency read-only POSIX mmap wrapper.
+    pub struct MmapFile {
+        ptr: *mut u8,
         len: usize,
-        prot: i32,
-        flags: i32,
-        fd: i32,
-        offset: i64,
-    ) -> *mut u8;
-    fn munmap(addr: *mut u8, len: usize) -> i32;
-}
-
-const PROT_READ: i32 = 1;
-const MAP_PRIVATE: i32 = 2;
-const MAP_FAILED: *mut u8 = !0usize as *mut u8;
-
-impl MmapFile {
-    pub fn open<P: AsRef<Path>>(path: P) -> io::Result<Self> {
-        let file = File::open(path)?;
-        let len = file.metadata()?.len() as usize;
-        if len < 256 {
-            return Err(io::Error::new(io::ErrorKind::InvalidData, "file too small"));
-        }
-        let ptr = unsafe {
-            mmap(
-                std::ptr::null_mut(),
-                len,
-                PROT_READ,
-                MAP_PRIVATE,
-                file.as_raw_fd(),
-                0,
-            )
-        };
-        if ptr == MAP_FAILED {
-            return Err(io::Error::last_os_error());
-        }
-        Ok(Self { ptr, len })
     }
 
-    #[inline]
-    pub fn as_bytes(&self) -> &[u8] {
-        unsafe { slice::from_raw_parts(self.ptr, self.len) }
-    }
-}
+    unsafe impl Send for MmapFile {}
+    unsafe impl Sync for MmapFile {}
 
-impl Drop for MmapFile {
-    fn drop(&mut self) {
-        unsafe {
-            let _ = munmap(self.ptr, self.len);
+    extern "C" {
+        fn mmap(addr: *mut u8, len: usize, prot: i32, flags: i32, fd: i32, offset: i64) -> *mut u8;
+        fn munmap(addr: *mut u8, len: usize) -> i32;
+    }
+
+    const PROT_READ: i32 = 1;
+    const MAP_PRIVATE: i32 = 2;
+    const MAP_FAILED: *mut u8 = !0usize as *mut u8;
+
+    impl MmapFile {
+        pub fn open<P: AsRef<Path>>(path: P) -> io::Result<Self> {
+            let file = File::open(path)?;
+            let len = file.metadata()?.len() as usize;
+            if len < 256 {
+                return Err(io::Error::new(io::ErrorKind::InvalidData, "file too small"));
+            }
+            let ptr = unsafe {
+                mmap(
+                    std::ptr::null_mut(),
+                    len,
+                    PROT_READ,
+                    MAP_PRIVATE,
+                    file.as_raw_fd(),
+                    0,
+                )
+            };
+            if ptr == MAP_FAILED {
+                return Err(io::Error::last_os_error());
+            }
+            Ok(Self { ptr, len })
+        }
+
+        #[inline]
+        pub fn as_bytes(&self) -> &[u8] {
+            unsafe { slice::from_raw_parts(self.ptr, self.len) }
+        }
+    }
+
+    impl Drop for MmapFile {
+        fn drop(&mut self) {
+            unsafe {
+                let _ = munmap(self.ptr, self.len);
+            }
         }
     }
 }
-
+#[cfg(unix)]
+pub use mapping::MmapFile;
 struct DirHead<'a> {
     prepass_1to1: bool,
     early_exit_i32: i32,
@@ -146,7 +144,7 @@ fn read_f32(bytes: &[u8], off: usize) -> f32 {
     f32::from_le_bytes([bytes[off], bytes[off + 1], bytes[off + 2], bytes[off + 3]])
 }
 
-fn cast_slice<'a, T>(bytes: &'a [u8], offset: usize, count: usize) -> Result<&'a [T], &'static str> {
+fn cast_slice<T>(bytes: &[u8], offset: usize, count: usize) -> Result<&[T], &'static str> {
     let byte_len = count
         .checked_mul(std::mem::size_of::<T>())
         .ok_or("size overflow")?;
@@ -155,7 +153,7 @@ fn cast_slice<'a, T>(bytes: &'a [u8], offset: usize, count: usize) -> Result<&'a
         return Err("truncated AOCC file");
     }
     let ptr = unsafe { bytes.as_ptr().add(offset) };
-    if (ptr as usize) % std::mem::align_of::<T>() != 0 {
+    if !ptr.cast::<T>().is_aligned() {
         return Err("unaligned slice in AOCC file");
     }
     Ok(unsafe { slice::from_raw_parts(ptr as *const T, count) })
@@ -190,8 +188,14 @@ fn compute_ngram_hashes(amb_idx: usize, win: &[u16; 8], mask: u64) -> [usize; 7]
         mix_hash(am1 ^ l1.wrapping_mul(M2) ^ r1.wrapping_mul(M3) ^ 3, mask),
         mix_hash(am1 ^ l2.wrapping_mul(M4) ^ l1.wrapping_mul(M2) ^ 4, mask),
         mix_hash(am1 ^ r1.wrapping_mul(M3) ^ r2.wrapping_mul(M4) ^ 5, mask),
-        mix_hash(am1 ^ l3.wrapping_mul(M3) ^ l2.wrapping_mul(M4) ^ l1.wrapping_mul(M2) ^ 6, mask),
-        mix_hash(am1 ^ r1.wrapping_mul(M2) ^ r2.wrapping_mul(M4) ^ r3.wrapping_mul(M3) ^ 7, mask),
+        mix_hash(
+            am1 ^ l3.wrapping_mul(M3) ^ l2.wrapping_mul(M4) ^ l1.wrapping_mul(M2) ^ 6,
+            mask,
+        ),
+        mix_hash(
+            am1 ^ r1.wrapping_mul(M2) ^ r2.wrapping_mul(M4) ^ r3.wrapping_mul(M3) ^ 7,
+            mask,
+        ),
     ]
 }
 
@@ -262,8 +266,13 @@ fn quantize_f32_to_i8(x: &[f32], q: &mut [i8]) -> f32 {
         return 0.0;
     }
     let inv = 127.0 / max_abs;
-    for (dst, &src) in q.iter_mut().zip(x.iter()) {
-        *dst = (src * inv).round() as i8;
+    for (j, (dst, &src)) in q.iter_mut().zip(x).enumerate() {
+        let scaled = src * inv;
+        *dst = if j < x.len() / 16 * 16 {
+            scaled.round_ties_even()
+        } else {
+            scaled.round()
+        } as i8;
     }
     max_abs / 127.0
 }
@@ -371,7 +380,9 @@ fn pack_window_embeds_i8(
         }
     }
     if max_s < 1e-8 {
-        for v in x_q[..8 * d].iter_mut() { *v = 0; }
+        for v in x_q[..8 * d].iter_mut() {
+            *v = 0;
+        }
         return 0.0;
     }
     let inv_max_s = 1.0 / max_s;
@@ -379,14 +390,25 @@ fn pack_window_embeds_i8(
         let dst = &mut x_q[s_i * d..(s_i + 1) * d];
         let sc = scales[s_i];
         if sc == 0.0 {
-            for v in dst.iter_mut() { *v = 0; }
+            for v in dst.iter_mut() {
+                *v = 0;
+            }
             continue;
         }
         let tid = win_ids[s_i] as usize;
         let src = &embed_q[tid * d..(tid + 1) * d];
         let ratio = sc * inv_max_s;
+        if ratio > 0.999 {
+            dst.copy_from_slice(src);
+            continue;
+        }
         for j in 0..d {
-            dst[j] = ((src[j] as f32) * ratio).round() as i8;
+            let scaled = src[j] as f32 * ratio;
+            dst[j] = if j < d / 16 * 16 {
+                scaled.round_ties_even()
+            } else {
+                scaled.round()
+            } as i8;
         }
     }
     max_s
@@ -479,7 +501,12 @@ fn dot4_i8_i8(a: &[i8], b0: &[i8], b1: &[i8], b2: &[i8], b3: &[i8]) -> [i32; 4] 
 #[cfg(not(target_arch = "aarch64"))]
 #[inline(always)]
 fn dot4_i8_i8(a: &[i8], b0: &[i8], b1: &[i8], b2: &[i8], b3: &[i8]) -> [i32; 4] {
-    [dot_i8_i8(a, b0), dot_i8_i8(a, b1), dot_i8_i8(a, b2), dot_i8_i8(a, b3)]
+    [
+        dot_i8_i8(a, b0),
+        dot_i8_i8(a, b1),
+        dot_i8_i8(a, b2),
+        dot_i8_i8(a, b3),
+    ]
 }
 
 /// Reusable scratch buffers to avoid per-sentence heap allocations.
@@ -489,7 +516,11 @@ pub struct Scratch {
     amb_positions: Vec<(usize, u8, usize, usize)>, // (byte_off, orig_utf8_len, tok_idx, amb_idx)
 }
 
-fn parse_dir_head<'a>(bytes: &'a [u8], hdr_off: usize, in_dim: usize) -> Result<DirHead<'a>, &'static str> {
+fn parse_dir_head<'a>(
+    bytes: &'a [u8],
+    hdr_off: usize,
+    in_dim: usize,
+) -> Result<DirHead<'a>, &'static str> {
     let h = |idx: usize| read_u32(bytes, hdr_off + idx * 4) as usize;
     let flags = h(0);
     let prepass_1to1 = (flags & 1) != 0;
@@ -527,6 +558,17 @@ fn parse_dir_head<'a>(bytes: &'a [u8], hdr_off: usize, in_dim: usize) -> Result<
         out_b: cast_slice(bytes, h(21), total_slots)?,
         ngram_q: cast_slice(bytes, h(22), ngram_buckets * ngram_arity)?,
     })
+}
+
+#[cfg(feature = "bundled")]
+impl Converter<'static> {
+    pub fn bundled() -> Self {
+        const BYTES: &[u8] = include_bytes!("../../models/anotheropencc.aocc");
+        #[repr(C, align(4))]
+        struct Aligned([u8; BYTES.len()]);
+        static MODEL: Aligned = Aligned(*include_bytes!("../../models/anotheropencc.aocc"));
+        Self::from_bytes(&MODEL.0).expect("valid bundled AOCC04 model")
+    }
 }
 
 impl<'a> Converter<'a> {
@@ -573,7 +615,7 @@ impl<'a> Converter<'a> {
 
     #[inline(always)]
     fn lookup_conv(dir: &DirHead<'a>, cp: u32) -> u32 {
-        if cp >= CJK_START && cp <= CJK_END {
+        if (CJK_START..=CJK_END).contains(&cp) {
             unsafe { *dir.cjk_conv_lut.get_unchecked((cp - CJK_START) as usize) }
         } else if cp < 0x3400 || (cp > 0x9FFF && cp < 0xF900) {
             0
@@ -589,7 +631,7 @@ impl<'a> Converter<'a> {
 
     #[inline(always)]
     fn lookup_emb(&self, cp: u32) -> u16 {
-        if cp >= CJK_START && cp <= CJK_END {
+        if (CJK_START..=CJK_END).contains(&cp) {
             unsafe { *self.cjk_emb_lut.get_unchecked((cp - CJK_START) as usize) }
         } else if !self.extra_emb.is_empty() {
             match self.extra_emb.binary_search_by_key(&cp, |pair| pair[0]) {
@@ -602,7 +644,13 @@ impl<'a> Converter<'a> {
     }
 
     #[inline]
-    fn disambiguate(&self, dir: &DirHead<'a>, tok_ids: &[u16], tok_pos: usize, amb_idx: usize) -> char {
+    fn disambiguate(
+        &self,
+        dir: &DirHead<'a>,
+        tok_ids: &[u16],
+        tok_pos: usize,
+        amb_idx: usize,
+    ) -> char {
         let w = self.window;
         let l = tok_ids.len();
         let mut win_ids = [0u16; 8];
@@ -615,9 +663,17 @@ impl<'a> Converter<'a> {
             }
             let pos = tok_pos as isize + off;
             win_ids[slot] = if pos < 0 {
-                if pos == -1 { BOS_ID } else { PAD_ID }
+                if pos == -1 {
+                    BOS_ID
+                } else {
+                    PAD_ID
+                }
             } else if (pos as usize) >= l {
-                if (pos as usize) == l { EOS_ID } else { PAD_ID }
+                if (pos as usize) == l {
+                    EOS_ID
+                } else {
+                    PAD_ID
+                }
             } else {
                 unsafe { *tok_ids.get_unchecked(pos as usize) }
             };
@@ -635,16 +691,15 @@ impl<'a> Converter<'a> {
             let na = dir.ngram_arity;
             for &h_idx in &hashes {
                 let base = h_idx * na;
-                for k in 0..cand_cnt {
-                    ng_i32[k] += unsafe { *dir.ngram_q.get_unchecked(base + k) } as i32;
+                for (k, score) in ng_i32[..cand_cnt].iter_mut().enumerate() {
+                    *score += unsafe { *dir.ngram_q.get_unchecked(base + k) } as i32;
                 }
             }
             if dir.early_exit_i32 > 0 {
                 let mut best_k = 0usize;
                 let mut best_v = i32::MIN;
                 let mut second_v = i32::MIN;
-                for k in 0..cand_cnt {
-                    let v = ng_i32[k];
+                for (k, &v) in ng_i32[..cand_cnt].iter().enumerate() {
                     if v > best_v {
                         second_v = best_v;
                         best_v = v;
@@ -654,7 +709,9 @@ impl<'a> Converter<'a> {
                     }
                 }
                 if best_v - second_v >= dir.early_exit_i32 {
-                    return unsafe { char::from_u32_unchecked(*dir.cand_chars.get_unchecked(cand_off + best_k)) };
+                    return unsafe {
+                        char::from_u32_unchecked(*dir.cand_chars.get_unchecked(cand_off + best_k))
+                    };
                 }
             }
         }
@@ -739,12 +796,12 @@ impl<'a> Converter<'a> {
 
         let mut best_k = 0usize;
         let mut best_score = f32::NEG_INFINITY;
-        for k in 0..cand_cnt {
+        for (k, &ngram) in ng_i32[..cand_cnt].iter().enumerate() {
             let s_idx = cand_off + k;
             let row = &dir.out_q[s_idx * dir.h2..(s_idx + 1) * dir.h2];
             let score = (dot_i8_i8(h2q_slice, row) as f32) * (h2_scale * dir.out_s[s_idx])
                 + dir.out_b[s_idx]
-                + (ng_i32[k] as f32) * dir.ngram_scale;
+                + (ngram as f32) * dir.ngram_scale;
             if score > best_score {
                 best_score = score;
                 best_k = k;
@@ -755,10 +812,19 @@ impl<'a> Converter<'a> {
     }
 
     /// Convert `input` in the chosen direction into `out` using reusable `scratch` (zero per-call heap allocs).
-    pub fn convert_into(&self, input: &str, direction: Direction, scratch: &mut Scratch, out: &mut String) {
+    pub fn convert_into(
+        &self,
+        input: &str,
+        direction: Direction,
+        scratch: &mut Scratch,
+        out: &mut String,
+    ) {
         let dir = match direction {
             Direction::S2Hk => &self.s2hk,
-            Direction::Hk2S => self.hk2s.as_ref().expect("model does not contain hk2s head"),
+            Direction::Hk2S => self
+                .hk2s
+                .as_ref()
+                .expect("model does not contain hk2s head"),
         };
 
         out.clear();
@@ -789,15 +855,19 @@ impl<'a> Converter<'a> {
                     }
                     out_bytes.extend_from_slice(unsafe { bytes.get_unchecked(start..i) });
                 } else {
-                    scratch.tok_ids.push(unsafe { *self.ascii_emb_lut.get_unchecked(b as usize) });
+                    scratch
+                        .tok_ids
+                        .push(unsafe { *self.ascii_emb_lut.get_unchecked(b as usize) });
                     out_bytes.push(b);
                     i += 1;
                 }
-            } else if b >= 0xE0 && b < 0xF0 && i + 2 < n {
+            } else if (0xE0..0xF0).contains(&b) && i + 2 < n {
                 // Fast 3-byte UTF-8 path (covers all BMP CJK U+4E00..U+9FFF and CJK punctuation)
                 let b1 = unsafe { *bytes.get_unchecked(i + 1) };
                 let b2 = unsafe { *bytes.get_unchecked(i + 2) };
-                let cp = (((b & 0x0F) as u32) << 12) | (((b1 & 0x3F) as u32) << 6) | ((b2 & 0x3F) as u32);
+                let cp = (((b & 0x0F) as u32) << 12)
+                    | (((b1 & 0x3F) as u32) << 6)
+                    | ((b2 & 0x3F) as u32);
                 let v = Self::lookup_conv(dir, cp);
                 let tok_idx = scratch.tok_ids.len();
                 if v == 0 {
@@ -805,13 +875,21 @@ impl<'a> Converter<'a> {
                     out_bytes.extend_from_slice(&[b, b1, b2]);
                 } else if (v & 0x8000_0000) != 0 {
                     let amb_idx = (v & 0x7FFF_FFFF) as usize;
-                    scratch.tok_ids.push(unsafe { *dir.amb_def_emb.get_unchecked(amb_idx) });
-                    scratch.amb_positions.push((out_bytes.len(), 3, tok_idx, amb_idx));
+                    scratch
+                        .tok_ids
+                        .push(unsafe { *dir.amb_def_emb.get_unchecked(amb_idx) });
+                    scratch
+                        .amb_positions
+                        .push((out_bytes.len(), 3, tok_idx, amb_idx));
                     out_bytes.extend_from_slice(&[b, b1, b2]);
                 } else {
                     let emb_cp = if dir.prepass_1to1 { v } else { cp };
                     let tid = self.lookup_emb(emb_cp);
-                    scratch.tok_ids.push(if tid != UNK_ID { tid } else { self.lookup_emb(cp) });
+                    scratch.tok_ids.push(if tid != UNK_ID {
+                        tid
+                    } else {
+                        self.lookup_emb(cp)
+                    });
                     if v < 0x10000 {
                         out_bytes.extend_from_slice(&[
                             (0xE0 | (v >> 12)) as u8,
@@ -836,13 +914,21 @@ impl<'a> Converter<'a> {
                     out_bytes.extend_from_slice(unsafe { bytes.get_unchecked(i..i + clen) });
                 } else if (v & 0x8000_0000) != 0 {
                     let amb_idx = (v & 0x7FFF_FFFF) as usize;
-                    scratch.tok_ids.push(unsafe { *dir.amb_def_emb.get_unchecked(amb_idx) });
-                    scratch.amb_positions.push((out_bytes.len(), clen as u8, tok_idx, amb_idx));
+                    scratch
+                        .tok_ids
+                        .push(unsafe { *dir.amb_def_emb.get_unchecked(amb_idx) });
+                    scratch
+                        .amb_positions
+                        .push((out_bytes.len(), clen as u8, tok_idx, amb_idx));
                     out_bytes.extend_from_slice(unsafe { bytes.get_unchecked(i..i + clen) });
                 } else {
                     let emb_cp = if dir.prepass_1to1 { v } else { cp };
                     let tid = self.lookup_emb(emb_cp);
-                    scratch.tok_ids.push(if tid != UNK_ID { tid } else { self.lookup_emb(cp) });
+                    scratch.tok_ids.push(if tid != UNK_ID {
+                        tid
+                    } else {
+                        self.lookup_emb(cp)
+                    });
                     let mut buf = [0u8; 4];
                     let s = unsafe { char::from_u32_unchecked(v) }.encode_utf8(&mut buf);
                     out_bytes.extend_from_slice(s.as_bytes());

@@ -1,9 +1,12 @@
-use anotheropencc::{Converter, Direction, MmapFile, Scratch};
 use std::env;
 use std::fs;
 use std::io::{self, BufRead, Write};
 use std::time::Instant;
+#[cfg(unix)]
+use yaocc::MmapFile;
+use yaocc::{Converter, Direction, Scratch};
 
+#[cfg(unix)]
 #[repr(C)]
 struct Rusage {
     ru_utime: [i64; 2],
@@ -12,10 +15,16 @@ struct Rusage {
     _pad: [i64; 13],
 }
 
+#[cfg(unix)]
 extern "C" {
     fn getrusage(who: i32, usage: *mut Rusage) -> i32;
 }
 
+#[cfg(not(unix))]
+fn peak_rss_kb() -> f64 {
+    f64::NAN
+}
+#[cfg(unix)]
 fn peak_rss_kb() -> f64 {
     let mut ru = Rusage {
         ru_utime: [0; 2],
@@ -40,8 +49,14 @@ fn main() {
     let args: Vec<String> = env::args().collect();
     if args.len() < 2 {
         eprintln!("Usage:");
-        eprintln!("  {} <model.aocc> [--s2hk|--hk2s]               (stdin -> stdout)", args[0]);
-        eprintln!("  {} <model.aocc> [--s2hk|--hk2s] --bench <txt> (benchmark)", args[0]);
+        eprintln!(
+            "  {} <model.aocc> [--s2hk|--hk2s]               (stdin -> stdout)",
+            args[0]
+        );
+        eprintln!(
+            "  {} <model.aocc> [--s2hk|--hk2s] --bench <txt> (benchmark)",
+            args[0]
+        );
         std::process::exit(1);
     }
 
@@ -62,8 +77,15 @@ fn main() {
     }
 
     let t_load = Instant::now();
+    #[cfg(unix)]
     let mmap = MmapFile::open(&args[1]).expect("failed to mmap model");
-    let conv = Converter::from_bytes(mmap.as_bytes()).expect("failed to parse model");
+    #[cfg(unix)]
+    let bytes = mmap.as_bytes();
+    #[cfg(not(unix))]
+    let storage = fs::read(&args[1]).expect("failed to read model");
+    #[cfg(not(unix))]
+    let bytes = storage.as_slice();
+    let conv = Converter::from_bytes(bytes).expect("failed to parse model");
     let load_us = t_load.elapsed().as_micros();
 
     let mut scratch = Scratch::default();

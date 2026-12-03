@@ -22,10 +22,10 @@ _DIR_MAP = {"s2hk": 0, "hk2s": 1}
 
 def _lib_filename() -> str:
     if sys.platform == "darwin":
-        return "libanotheropencc.dylib"
+        return "libyaocc.dylib"
     if sys.platform == "win32":
-        return "anotheropencc.dll"
-    return "libanotheropencc.so"
+        return "yaocc.dll"
+    return "libyaocc.so"
 
 
 def _find_library(lib_path: Optional[PathLike] = None) -> Path:
